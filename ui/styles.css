@@ -240,6 +240,55 @@ svg {
 }
 .tiny-pill:hover { color: var(--text) !important; border-color: var(--accent) !important; }
 
+.avatar-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border);
+  background: linear-gradient(135deg, #4285f4, #34a853);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 5px;
+  flex-shrink: 0;
+}
+.avatar-btn:hover { border-color: var(--accent); transform: scale(1.05); }
+
+.engine-chip {
+  height: 34px;
+  padding: 0 11px 0 6px;
+  border-radius: 17px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.engine-chip:hover { border-color: var(--accent); }
+.engine-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.engine-dot.google { background: #4285f4; }
+.engine-dot.duckduckgo { background: #de5833; }
+.engine-dot.brave { background: #fb542b; }
+
 /* Toolbar */
 .toolbar {
   display: flex;

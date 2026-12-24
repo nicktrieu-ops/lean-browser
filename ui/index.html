@@ -63,6 +63,7 @@
         <button class="icon-btn tab-add" id="new-tab-btn" title="New tab (Ctrl/Cmd+T)" aria-label="New tab">+</button>
         <div class="tab-bar-spacer"></div>
         <button class="icon-btn tiny-pill" id="cmd-palette-btn" title="Quick commands (Ctrl/Cmd+K)" aria-label="Quick commands">⌘K</button>
+        <button class="avatar-btn" id="profile-btn" title="Profile & Search Engine" aria-label="Profile">N</button>
       </header>
 
       <!-- Navigation & Omnibox Toolbar -->
@@ -93,12 +94,13 @@
           <input
             id="url-input"
             type="text"
-            placeholder="Search DuckDuckGo or enter URL..."
+            placeholder="Search Google or enter URL..."
             aria-label="Address bar"
             spellcheck="false"
           />
 
           <div class="omni-actions">
+            <button type="button" class="omni-icon hidden" id="url-clear-btn" title="Clear" aria-label="Clear address bar">✕</button>
             <!-- Firefox Reader Mode -->
             <button type="button" class="omni-icon" id="reader-btn" title="Toggle Reader Mode" aria-label="Reader Mode">
               <svg viewBox="0 0 24 24"><path d="M4 6h16M4 10h12M4 14h16M4 18h10"/></svg>
@@ -160,13 +162,16 @@
               <div class="logo-mark">L</div>
               <div>
                 <h1>LeanBrowser</h1>
-                <p class="subtitle">Best of Opera, Chrome, Firefox & Brave — minus the bloat.</p>
+                <p class="subtitle">Best of Opera, Chrome, Firefox, Brave & Google — minus the bloat.</p>
               </div>
             </div>
 
             <form class="ntp-search" id="ntp-search-form" autocomplete="off">
-              <svg class="search-svg" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-              <input id="ntp-search-input" type="text" placeholder="Search the web privately or type a URL..." />
+              <button type="button" class="engine-chip" id="engine-cycle-btn" title="Click to switch search engine">
+                <span class="engine-dot google" id="engine-dot">G</span>
+                <span id="engine-name">Google</span>
+              </button>
+              <input id="ntp-search-input" type="text" placeholder="Search Google or type a URL..." />
               <button type="submit">Go</button>
             </form>
 
@@ -177,10 +182,10 @@
                 <span class="section-hint">Click to open · Ctrl+K for commands</span>
               </div>
               <div class="speed-dial" id="shortcuts">
-                <button class="dial-card" data-url="https://duckduckgo.com">
-                  <span class="dial-icon" style="--c:#de5833">D</span>
-                  <strong>DuckDuckGo</strong>
-                  <small>Private Search</small>
+                <button class="dial-card" data-url="https://www.google.com">
+                  <span class="dial-icon" style="--c:#4285f4">G</span>
+                  <strong>Google</strong>
+                  <small>Search Engine</small>
                 </button>
                 <button class="dial-card" data-url="https://news.ycombinator.com">
                   <span class="dial-icon" style="--c:#ff6600">Y</span>
@@ -370,6 +375,14 @@
               <input type="checkbox" id="settings-theme-toggle" />
               <span class="slider"></span>
             </label>
+          </div>
+          <div class="panel-section">
+            <label class="field-label" for="settings-engine-select">Default Search Engine</label>
+            <select id="settings-engine-select" class="select-input full">
+              <option value="google" selected>Google</option>
+              <option value="duckduckgo">DuckDuckGo (Private)</option>
+              <option value="brave">Brave Search</option>
+            </select>
           </div>
           <div class="panel-section">
             <div class="field-label">Keyboard Shortcuts</div>
