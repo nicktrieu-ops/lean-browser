@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LeanBrowser</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="browser-shell">
+    <!-- Tab Bar -->
+    <header class="tab-bar" role="tablist" aria-label="Browser tabs">
+      <div class="tabs-scroll" id="tabs-container"></div>
+      <button class="icon-btn" id="new-tab-btn" title="New tab (Ctrl/Cmd+T)" aria-label="New tab">+</button>
+    </header>
+
+    <!-- Navigation & Action Bar -->
+    <nav class="toolbar" aria-label="Navigation">
+      <div class="nav-group">
+        <button class="icon-btn" id="back-btn" title="Back" aria-label="Back">←</button>
+        <button class="icon-btn" id="forward-btn" title="Forward" aria-label="Forward">→</button>
+        <button class="icon-btn" id="reload-btn" title="Reload" aria-label="Reload">↻</button>
+      </div>
+
+      <form class="omnibox" id="omnibox-form" autocomplete="off">
+        <span class="lock-dot" id="security-indicator" title="Connection status">●</span>
+        <input
+          id="url-input"
+          type="text"
+          placeholder="Search or enter website URL..."
+          aria-label="Address bar"
+          spellcheck="false"
+        />
+        <button type="button" class="icon-btn tiny" id="bookmark-btn" title="Bookmark page" aria-label="Bookmark">☆</button>
+      </form>
+
+      <div class="action-group">
+        <button class="pill-btn" id="shield-btn" title="Built-in Ad Blocker">
+          <span class="dot green" id="shield-dot"></span>
+          <span>Ads</span>
+          <span class="badge" id="blocked-count">0</span>
+        </button>
+
+        <button class="pill-btn" id="download-btn" title="Video Downloader">
+          <span>↓ Video</span>
+          <span class="badge hidden" id="media-dot">●</span>
+        </button>
+
+        <button class="pill-btn" id="vpn-btn" title="Built-in WireGuard VPN">
+          <span class="dot gray" id="vpn-dot"></span>
+          <span id="vpn-label">VPN</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Active Viewport -->
+    <main class="viewport" id="viewport">
+      <!-- New Tab / Start Page -->
+      <section class="new-tab-page" id="new-tab-page">
+        <div class="ntp-inner">
+          <div class="ntp-brand">
+            <div class="logo-mark">L</div>
+            <h1>LeanBrowser</h1>
+            <p class="subtitle">Fast. Private. Zero bloat.</p>
+          </div>
+
+          <form class="ntp-search" id="ntp-search-form" autocomplete="off">
+            <input id="ntp-search-input" type="text" placeholder="Search the web or type a URL..." />
+            <button type="submit">Go</button>
+          </form>
+
+          <div class="status-strip">
+            <div class="stat-card">
+              <strong id="ntp-blocked-stat">0</strong>
+              <span>Ads blocked</span>
+            </div>
+            <div class="stat-card">
+              <strong id="ntp-rules-stat">43</strong>
+              <span>Filter rules</span>
+            </div>
+            <div class="stat-card">
+              <strong id="ntp-vpn-stat">Off</strong>
+              <span>WireGuard VPN</span>
+            </div>
+          </div>
+
+          <div class="shortcuts" id="shortcuts">
+            <button class="shortcut" data-url="https://duckduckgo.com">DuckDuckGo</button>
+            <button class="shortcut" data-url="https://news.ycombinator.com">Hacker News</button>
+            <button class="shortcut" data-url="https://github.com">GitHub</button>
+            <button class="shortcut" data-url="https://www.youtube.com/watch?v=dQw4w9WgXcQ">Sample Video</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Web Frame -->
+      <iframe
+        id="web-frame"
+        class="web-frame hidden"
+        title="Web page"
+        sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+      ></iframe>
+
+      <!-- Side Popover Panels -->
+      <aside class="panel hidden" id="shield-panel" aria-label="Ad Blocker panel">
+        <div class="panel-header">
+          <h2>Ad & Tracker Shield</h2>
+          <button class="icon-btn tiny" data-close="shield-panel">✕</button>
+        </div>
+        <div class="panel-row">
+          <span>Protection</span>
+          <label class="switch">
+            <input type="checkbox" id="adblock-toggle" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="panel-metric">
+          <div class="big-num" id="panel-blocked-count">0</div>
+          <div class="muted">Trackers & ads blocked this session</div>
+        </div>
+        <div class="panel-section">
+          <button class="secondary-btn full" id="simulate-block-btn">Test filter check (doubleclick.net)</button>
+        </div>
+      </aside>
+
+      <aside class="panel hidden" id="download-panel" aria-label="Video Downloader panel">
+        <div class="panel-header">
+          <h2>Fast Video Downloader</h2>
+          <button class="icon-btn tiny" data-close="download-panel">✕</button>
+        </div>
+        <div class="panel-section">
+          <label class="field-label" for="video-url-input">Video / Stream URL</label>
+          <input id="video-url-input" class="text-input" type="text" placeholder="https://... (.mp4, .m3u8, YouTube, Vimeo)" />
+          <div class="inline-row">
+            <select id="video-quality" class="select-input" aria-label="Video quality">
+              <option value="Best">Best Quality</option>
+              <option value="P1080">1080p HD</option>
+              <option value="P720" selected>720p Fast</option>
+              <option value="P480">480p Lite</option>
+              <option value="AudioOnly">Audio (MP3)</option>
+            </select>
+            <button class="primary-btn" id="start-download-btn">Download</button>
+          </div>
+          <p class="hint" id="media-detected-hint">Uses yt-dlp with 8 concurrent fragments + ffmpeg muxing.</p>
+        </div>
+        <div class="panel-section">
+          <div class="field-label">Queue</div>
+          <div id="downloads-list" class="list-stack">
+            <div class="empty-msg">No downloads yet.</div>
+          </div>
+        </div>
+      </aside>
+
+      <aside class="panel hidden" id="vpn-panel" aria-label="WireGuard VPN panel">
+        <div class="panel-header">
+          <h2>Built-in VPN (WireGuard)</h2>
+          <button class="icon-btn tiny" data-close="vpn-panel">✕</button>
+        </div>
+        <div class="panel-row">
+          <span id="vpn-status-text">Disconnected</span>
+          <button class="primary-btn small" id="vpn-toggle-btn">Connect</button>
+        </div>
+        <div class="panel-section">
+          <label class="field-label" for="vpn-profile-select">Saved Profiles</label>
+          <select id="vpn-profile-select" class="select-input full"></select>
+        </div>
+        <div class="panel-section">
+          <label class="field-label" for="vpn-config-input">Import WireGuard .conf</label>
+          <input id="vpn-profile-name" class="text-input" type="text" placeholder="Profile name (e.g. Singapore Fast)" />
+          <textarea id="vpn-config-input" class="textarea-input" rows="5" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.66.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = sg1.example.vpn:51820"></textarea>
+          <button class="secondary-btn full" id="vpn-import-btn">Import Profile</button>
+          <p class="hint" id="vpn-feedback"></p>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Thin Status Bar -->
+    <footer class="status-bar">
+      <span id="status-msg">Ready — LeanBrowser v0.1.0</span>
+      <span id="runtime-mode">Tauri/Rust Core</span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
