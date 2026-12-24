@@ -118,6 +118,9 @@
         </form>
 
         <div class="action-group">
+          <button class="icon-btn" id="open-external-btn" title="Open current page in a new browser tab (fixes iframe cookie limits)" aria-label="Open externally">
+            <svg viewBox="0 0 24 24"><path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/></svg>
+          </button>
           <button class="pill-btn accent-soft" id="download-btn" title="Fast Video Downloader">
             <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
             <span>Video</span>
@@ -230,7 +233,9 @@
           id="web-frame"
           class="web-frame hidden"
           title="Web page"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-storage-access-by-user-activation"
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+          referrerpolicy="strict-origin-when-cross-origin"
         ></iframe>
 
         <!-- Firefox-inspired Reader Mode View -->

@@ -694,6 +694,12 @@
 
   els.omniVpnChip.addEventListener("click", () => togglePanel("vpn-panel"));
   els.shieldBtn.addEventListener("click", () => togglePanel("shield-panel"));
+  $("open-external-btn")?.addEventListener("click", () => {
+    const t = currentTab();
+    if (!t || t.url === "about:blank") return;
+    window.open(t.url, "_blank", "noopener,noreferrer");
+    setStatus(`Opened ${t.title} in new tab`);
+  });
   els.downloadBtn.addEventListener("click", () => togglePanel("download-panel"));
   document.querySelectorAll("[data-close]").forEach((btn) => {
     btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden"));
