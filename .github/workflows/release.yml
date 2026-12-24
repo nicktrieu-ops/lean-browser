@@ -50,9 +50,24 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: src-tauri
-          tagName: v0.2.0
-          releaseName: "LeanBrowser v0.2.0"
-          releaseBody: "Standalone LeanBrowser desktop builds (macOS, Windows, Linux)."
+          tagName: ${{ github.ref_name }}
+          releaseName: "LeanBrowser ${{ github.ref_name }}"
+          releaseBody: |
+            Standalone LeanBrowser desktop builds (macOS Apple Silicon, Windows, Linux).
+
+            **macOS note (unnotarized ad-hoc signed build):**
+            1. Drag `LeanBrowser.app` into `/Applications` (don't launch from inside the `.dmg`).
+            2. If macOS Gatekeeper warns on first launch, run in Terminal once:
+               ```bash
+               xattr -cr /Applications/LeanBrowser.app
+               ```
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Verify macOS ad-hoc code signature
+        if: matrix.platform == 'macos-latest'
+        run: |
+          APP_PATH="src-tauri/target/release/bundle/macos/LeanBrowser.app"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          codesign -dv --verbose=2 "$APP_PATH" 2>&1 || true
