@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::State;
+use tauri::webview::WebviewBuilder;
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Url, WebviewUrl};
+
+const BROWSER_VIEW_LABEL: &str = "browser-view";
 
 struct AppState(Mutex<BrowserCore>);
 
@@ -22,6 +25,129 @@ fn default_download_dir() -> PathBuf {
         .map(|h| PathBuf::from(h).join("Downloads"))
         .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads")))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn build_cosmetic_inject_js(css: &str) -> String {
+    let escaped = serde_json::to_string(css).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"(function() {{
+  const css = {escaped};
+  function apply() {{
+    if (!css) return;
+    let el = document.getElementById('__leanbrowser_shield_css');
+    if (!el && document.head) {{
+      el = document.createElement('style');
+      el.id = '__leanbrowser_shield_css';
+      el.textContent = css;
+      document.head.appendChild(el);
+    }}
+  }}
+  apply();
+  if (document.readyState === 'loading') {{
+    document.addEventListener('DOMContentLoaded', apply, {{ once: true }});
+  }}
+}})();"#
+    )
+}
+
+#[tauri::command]
+async fn navigate_native_webview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let parsed = Url::parse(&url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
+    let safe_w = width.max(100.0);
+    let safe_h = height.max(100.0);
+    let pos = LogicalPosition::new(x, y);
+    let size = LogicalSize::new(safe_w, safe_h);
+
+    let (enabled, cosmetic_css) = {
+        let core = state.0.lock().unwrap();
+        (core.adblock.enabled, core.adblock.cosmetic_css())
+    };
+    let inject_js = if enabled {
+        build_cosmetic_inject_js(&cosmetic_css)
+    } else {
+        String::new()
+    };
+
+    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
+        let _ = webview.set_position(pos);
+        let _ = webview.set_size(size);
+        let _ = webview.show();
+        webview.navigate(parsed).map_err(|e| e.to_string())?;
+        if !inject_js.is_empty() {
+            let _ = webview.eval(&inject_js);
+        }
+        return Ok(());
+    }
+
+    let window = app
+        .get_window("main")
+        .ok_or_else(|| "Main window not found".to_string())?;
+
+    let mut builder = WebviewBuilder::new(BROWSER_VIEW_LABEL, WebviewUrl::External(parsed));
+    if !inject_js.is_empty() {
+        builder = builder.initialization_script(&inject_js);
+    }
+
+    window
+        .add_child(builder, pos, size)
+        .map_err(|e| format!("Failed to create native browser webview: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn sync_native_webview_bounds(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+) {
+    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
+        if visible {
+            let _ = webview.set_position(LogicalPosition::new(x, y));
+            let _ = webview.set_size(LogicalSize::new(width.max(100.0), height.max(100.0)));
+            let _ = webview.show();
+        } else {
+            let _ = webview.hide();
+        }
+    }
+}
+
+#[tauri::command]
+fn hide_native_webview(app: AppHandle) {
+    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
+        let _ = webview.hide();
+    }
+}
+
+#[tauri::command]
+fn native_back(app: AppHandle) {
+    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
+        let _ = webview.eval("window.history.back()");
+    }
+}
+
+#[tauri::command]
+fn native_forward(app: AppHandle) {
+    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
+        let _ = webview.eval("window.history.forward()");
+    }
+}
+
+#[tauri::command]
+fn native_reload(app: AppHandle) {
+    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
+        let _ = webview.eval("window.location.reload()");
+    }
 }
 
 #[tauri::command]
@@ -91,7 +217,15 @@ fn start_video_download(
     };
 
     let mut core = state.0.lock().unwrap();
-    core.downloader.update_status(job_id, status.clone(), if matches!(status, DownloadStatus::Downloading) { 5.0 } else { 0.0 });
+    core.downloader.update_status(
+        job_id,
+        status.clone(),
+        if matches!(status, DownloadStatus::Downloading) {
+            5.0
+        } else {
+            0.0
+        },
+    );
     Ok(core
         .downloader
         .jobs()
@@ -108,7 +242,11 @@ fn list_downloads(state: State<AppState>) -> Vec<DownloadJob> {
 }
 
 #[tauri::command]
-fn import_vpn_profile(state: State<AppState>, name: String, config: String) -> Result<VpnStatus, String> {
+fn import_vpn_profile(
+    state: State<AppState>,
+    name: String,
+    config: String,
+) -> Result<VpnStatus, String> {
     let mut core = state.0.lock().unwrap();
     core.vpn.import_config(name, &config)?;
     Ok(core.vpn.status())
@@ -162,6 +300,12 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState(Mutex::new(BrowserCore::new())))
         .invoke_handler(tauri::generate_handler![
+            navigate_native_webview,
+            sync_native_webview_bounds,
+            hide_native_webview,
+            native_back,
+            native_forward,
+            native_reload,
             resolve_url,
             check_adblock,
             toggle_adblock,

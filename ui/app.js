@@ -334,6 +334,7 @@
       els.readerView.classList.remove("hidden");
       els.readerTitle.textContent = tab.title === "New Tab" ? "LeanBrowser Reader Mode" : tab.title;
       els.readerUrl.textContent = tab.url;
+      if (isTauri) call("hide_native_webview").catch(() => {});
       return;
     }
 
@@ -343,15 +344,45 @@
       els.newTabPage.classList.remove("hidden");
       els.webFrame.classList.add("hidden");
       els.webFrame.src = "about:blank";
+      if (isTauri) call("hide_native_webview").catch(() => {});
     } else {
       els.urlInput.value = tab.url;
       els.newTabPage.classList.add("hidden");
-      els.webFrame.classList.remove("hidden");
-      els.webFrame.src = tab.url;
+      if (isTauri) {
+        els.webFrame.classList.add("hidden");
+        els.webFrame.src = "about:blank";
+        if (hasOverlayOpen()) {
+          call("hide_native_webview").catch(() => {});
+        } else {
+          const r = getViewportRect();
+          call("navigate_native_webview", {
+            url: tab.url,
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+          }).catch((err) => setStatus(`Navigation error: ${err}`));
+        }
+      } else {
+        els.webFrame.classList.remove("hidden");
+        els.webFrame.src = tab.url;
+      }
     }
 
     const isBookmarked = local.bookmarks.some((b) => b.url === tab.url);
     els.bookmarkBtn.textContent = isBookmarked ? "★" : "☆";
+  }
+
+  function getViewportRect() {
+    const vp = $("viewport");
+    if (!vp) return { x: 48, y: 108, width: 1200, height: 680 };
+    const rect = vp.getBoundingClientRect();
+    return {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.max(100, Math.round(rect.width)),
+      height: Math.max(100, Math.round(rect.height)),
+    };
   }
 
   const PANEL_IDS = [
@@ -362,6 +393,26 @@
     "history-panel",
     "settings-panel",
   ];
+
+  function hasOverlayOpen() {
+    const anyPanel = PANEL_IDS.some((pid) => !$(pid)?.classList.contains("hidden"));
+    const paletteOpen = !els.paletteBackdrop?.classList.contains("hidden");
+    return anyPanel || paletteOpen;
+  }
+
+  function syncNativeOverlay() {
+    if (!isTauri) return;
+    const tab = currentTab();
+    const shouldShow = tab && tab.url !== "about:blank" && !readerMode && !hasOverlayOpen();
+    const r = getViewportRect();
+    call("sync_native_webview_bounds", {
+      x: r.x,
+      y: r.y,
+      width: r.width,
+      height: r.height,
+      visible: !!shouldShow,
+    }).catch(() => {});
+  }
 
   function togglePanel(id, forceOpen = null) {
     for (const pid of PANEL_IDS) {
@@ -374,6 +425,7 @@
         el.classList.add("hidden");
       }
     }
+    syncNativeOverlay();
   }
 
   function formatSaved(count) {
@@ -530,10 +582,12 @@
     els.paletteInput.value = "";
     renderPalette("");
     els.paletteInput.focus();
+    syncNativeOverlay();
   }
 
   function closePalette() {
     els.paletteBackdrop.classList.add("hidden");
+    syncNativeOverlay();
   }
 
   function renderPalette(query) {
@@ -565,7 +619,11 @@
   }
 
   // Event Wiring
-  els.sidebarToggle.addEventListener("click", () => els.sidebar.classList.toggle("collapsed"));
+  els.sidebarToggle.addEventListener("click", () => {
+    els.sidebar.classList.toggle("collapsed");
+    setTimeout(syncNativeOverlay, 160);
+  });
+  window.addEventListener("resize", syncNativeOverlay);
   document.querySelectorAll(".ws-btn").forEach((b) => {
     b.addEventListener("click", () => switchWorkspace(b.dataset.workspace));
   });
@@ -622,6 +680,10 @@
   els.newTabBtn.addEventListener("click", () => createTab("about:blank"));
   els.cmdPaletteBtn.addEventListener("click", openPalette);
   els.backBtn.addEventListener("click", () => {
+    if (isTauri) {
+      call("native_back").catch(() => {});
+      return;
+    }
     const t = currentTab();
     if (t && t.index > 0) {
       t.index -= 1;
@@ -631,6 +693,10 @@
     }
   });
   els.forwardBtn.addEventListener("click", () => {
+    if (isTauri) {
+      call("native_forward").catch(() => {});
+      return;
+    }
     const t = currentTab();
     if (t && t.index < t.history.length - 1) {
       t.index += 1;
@@ -639,7 +705,13 @@
       syncViewport();
     }
   });
-  els.reloadBtn.addEventListener("click", () => syncViewport());
+  els.reloadBtn.addEventListener("click", () => {
+    if (isTauri) {
+      call("native_reload").catch(() => {});
+      return;
+    }
+    syncViewport();
+  });
 
   els.omniboxForm.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -679,9 +751,11 @@
   els.bmBarToggle.addEventListener("click", () => {
     els.bookmarksBar.classList.add("hidden");
     els.settingsBmToggle.checked = false;
+    syncNativeOverlay();
   });
   els.settingsBmToggle.addEventListener("change", (e) => {
     els.bookmarksBar.classList.toggle("hidden", !e.target.checked);
+    syncNativeOverlay();
   });
   els.settingsThemeToggle.addEventListener("change", (e) => {
     setTheme(e.target.checked ? "light" : "dark");
@@ -702,7 +776,10 @@
   });
   els.downloadBtn.addEventListener("click", () => togglePanel("download-panel"));
   document.querySelectorAll("[data-close]").forEach((btn) => {
-    btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden"));
+    btn.addEventListener("click", () => {
+      $(btn.dataset.close).classList.add("hidden");
+      syncNativeOverlay();
+    });
   });
 
   els.adblockToggle.addEventListener("change", async (e) => {
