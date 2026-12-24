@@ -2,18 +2,30 @@
   const tauriInvoke = window.__TAURI__?.core?.invoke;
   const isTauri = typeof tauriInvoke === "function";
 
-  // Fallback in-memory engine so UI works identically outside Tauri for quick preview.
+  // Local fallback so UI works smoothly inside any browser preview without Tauri.
   const local = {
     adblockEnabled: true,
     blockedCount: 0,
     ruleCount: 43,
-    blockedDomains: ["doubleclick.net", "googlesyndication.com", "googleadservices.com", "taboola.com", "outbrain.com"],
+    blockedDomains: [
+      "doubleclick.net",
+      "googlesyndication.com",
+      "googleadservices.com",
+      "googletagmanager.com",
+      "taboola.com",
+      "outbrain.com",
+    ],
     downloads: [],
     nextDownloadId: 1,
     vpnConnected: false,
     vpnActive: null,
     vpnProfiles: [],
-    bookmarks: new Set(),
+    bookmarks: [
+      { title: "DuckDuckGo", url: "https://duckduckgo.com" },
+      { title: "Hacker News", url: "https://news.ycombinator.com" },
+      { title: "GitHub", url: "https://github.com" },
+    ],
+    history: [],
   };
 
   async function call(cmd, args = {}) {
@@ -64,7 +76,11 @@
           throw new Error("WireGuard config must contain [Interface] and [Peer]");
         }
         if (!local.vpnProfiles.includes(args.name)) local.vpnProfiles.push(args.name);
-        return { state: local.vpnConnected ? "Connected" : "Disconnected", active_profile: local.vpnActive, profiles: local.vpnProfiles };
+        return {
+          state: local.vpnConnected ? { Connected: { server_name: local.vpnActive, endpoint: "wireguard" } } : "Disconnected",
+          active_profile: local.vpnActive,
+          profiles: local.vpnProfiles,
+        };
       }
       case "connect_vpn":
         local.vpnConnected = true;
@@ -75,123 +91,192 @@
         local.vpnActive = null;
         return { state: "Disconnected", active_profile: null, profiles: local.vpnProfiles };
       case "get_vpn_status":
-        return { state: local.vpnConnected ? { Connected: { server_name: local.vpnActive, endpoint: "wireguard" } } : "Disconnected", active_profile: local.vpnActive, profiles: local.vpnProfiles };
-      case "add_bookmark":
-        local.bookmarks.add(args.url);
-        return Array.from(local.bookmarks);
+        return {
+          state: local.vpnConnected ? { Connected: { server_name: local.vpnActive, endpoint: "wireguard" } } : "Disconnected",
+          active_profile: local.vpnActive,
+          profiles: local.vpnProfiles,
+        };
+      case "add_bookmark": {
+        if (!local.bookmarks.some((b) => b.url === args.url)) {
+          local.bookmarks.push({ title: args.title, url: args.url });
+        }
+        return local.bookmarks;
+      }
+      case "list_bookmarks":
+        return local.bookmarks;
+      case "record_history":
+        if (args.url && !args.url.startsWith("about:")) {
+          local.history.unshift({ title: args.title, url: args.url, time: new Date().toLocaleTimeString() });
+          local.history = local.history.slice(0, 100);
+        }
+        return null;
+      case "list_history":
+        return local.history;
       default:
         return null;
     }
   }
 
-  // Tab state
+  // Opera-inspired Workspaces (each keeps its own tab list)
+  const workspaceLabels = { personal: "Personal", work: "Work", media: "Media" };
+  const workspaces = {
+    personal: { tabs: [], activeTabId: null },
+    work: { tabs: [], activeTabId: null },
+    media: { tabs: [], activeTabId: null },
+  };
+  let activeWorkspace = "personal";
   let tabSeq = 1;
-  const tabs = [];
-  let activeTabId = null;
+  let readerMode = false;
 
   const $ = (id) => document.getElementById(id);
   const els = {
+    sidebar: $("sidebar"),
+    sidebarToggle: $("sidebar-toggle"),
+    wsChip: $("ws-chip"),
     tabs: $("tabs-container"),
     newTabBtn: $("new-tab-btn"),
+    cmdPaletteBtn: $("cmd-palette-btn"),
     backBtn: $("back-btn"),
     forwardBtn: $("forward-btn"),
     reloadBtn: $("reload-btn"),
     omniboxForm: $("omnibox-form"),
     urlInput: $("url-input"),
+    omniVpnChip: $("omni-vpn-chip"),
+    vpnDot: $("vpn-dot"),
+    vpnLabel: $("vpn-label"),
+    readerBtn: $("reader-btn"),
+    readerView: $("reader-view"),
+    readerTitle: $("reader-title"),
+    readerUrl: $("reader-url"),
+    readerCloseBtn: $("reader-close-btn"),
     bookmarkBtn: $("bookmark-btn"),
+    bookmarksBar: $("bookmarks-bar"),
+    bmItems: $("bm-items"),
+    bmBarToggle: $("bm-bar-toggle"),
     newTabPage: $("new-tab-page"),
     ntpSearchForm: $("ntp-search-form"),
     ntpSearchInput: $("ntp-search-input"),
     webFrame: $("web-frame"),
     shieldBtn: $("shield-btn"),
-    shieldDot: $("shield-dot"),
     blockedCount: $("blocked-count"),
     panelBlockedCount: $("panel-blocked-count"),
+    panelDataSaved: $("panel-data-saved"),
     ntpBlockedStat: $("ntp-blocked-stat"),
+    ntpDataStat: $("ntp-data-stat"),
+    ntpTimeStat: $("ntp-time-stat"),
     ntpRulesStat: $("ntp-rules-stat"),
     adblockToggle: $("adblock-toggle"),
     simulateBlockBtn: $("simulate-block-btn"),
+    simulateBurstBtn: $("simulate-burst-btn"),
     downloadBtn: $("download-btn"),
     mediaDot: $("media-dot"),
+    sbMediaPip: $("sb-media-pip"),
+    sbVpnPip: $("sb-vpn-pip"),
     videoUrlInput: $("video-url-input"),
     videoQuality: $("video-quality"),
     startDownloadBtn: $("start-download-btn"),
     mediaDetectedHint: $("media-detected-hint"),
     downloadsList: $("downloads-list"),
-    vpnBtn: $("vpn-btn"),
-    vpnDot: $("vpn-dot"),
-    vpnLabel: $("vpn-label"),
     ntpVpnStat: $("ntp-vpn-stat"),
+    vpnHero: $("vpn-hero"),
     vpnStatusText: $("vpn-status-text"),
+    vpnSubText: $("vpn-sub-text"),
     vpnToggleBtn: $("vpn-toggle-btn"),
     vpnProfileSelect: $("vpn-profile-select"),
     vpnProfileName: $("vpn-profile-name"),
     vpnConfigInput: $("vpn-config-input"),
     vpnImportBtn: $("vpn-import-btn"),
     vpnFeedback: $("vpn-feedback"),
+    bookmarksPanelList: $("bookmarks-panel-list"),
+    historyPanelList: $("history-panel-list"),
+    settingsBmToggle: $("settings-bm-toggle"),
+    settingsThemeToggle: $("settings-theme-toggle"),
+    paletteBackdrop: $("palette-backdrop"),
+    paletteInput: $("palette-input"),
+    paletteList: $("palette-list"),
     statusMsg: $("status-msg"),
     runtimeMode: $("runtime-mode"),
   };
 
-  els.runtimeMode.textContent = isTauri ? "Tauri + Rust Core" : "Preview Mode (No Tauri)";
+  els.runtimeMode.textContent = isTauri ? "Tauri + Rust Core" : "Preview Mode";
 
   function setStatus(msg) {
     els.statusMsg.textContent = msg;
   }
 
-  function currentTab() {
-    return tabs.find((t) => t.id === activeTabId) || null;
+  function ws() {
+    return workspaces[activeWorkspace];
   }
 
-  function createTab(url = "about:blank") {
-    const tab = {
-      id: tabSeq++,
-      title: "New Tab",
-      url,
-      history: [url],
-      index: 0,
-    };
-    tabs.push(tab);
-    activeTabId = tab.id;
+  function currentTab() {
+    const w = ws();
+    return w.tabs.find((t) => t.id === w.activeTabId) || null;
+  }
+
+  function createTab(url = "about:blank", title = "New Tab") {
+    const tab = { id: tabSeq++, title, url, history: [url], index: 0 };
+    ws().tabs.push(tab);
+    ws().activeTabId = tab.id;
+    readerMode = false;
     renderTabs();
     syncViewport();
     return tab;
   }
 
   function closeTab(id) {
-    const idx = tabs.findIndex((t) => t.id === id);
+    const w = ws();
+    const idx = w.tabs.findIndex((t) => t.id === id);
     if (idx === -1) return;
-    tabs.splice(idx, 1);
-    if (tabs.length === 0) {
+    w.tabs.splice(idx, 1);
+    if (w.tabs.length === 0) {
       createTab("about:blank");
       return;
     }
-    if (activeTabId === id) {
-      activeTabId = tabs[Math.max(0, idx - 1)].id;
+    if (w.activeTabId === id) {
+      w.activeTabId = w.tabs[Math.max(0, idx - 1)].id;
     }
     renderTabs();
     syncViewport();
   }
 
+  function switchWorkspace(name) {
+    if (!workspaces[name]) return;
+    activeWorkspace = name;
+    els.wsChip.textContent = workspaceLabels[name];
+    document.querySelectorAll(".ws-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.workspace === name);
+    });
+    if (ws().tabs.length === 0) {
+      createTab("about:blank");
+    } else {
+      readerMode = false;
+      renderTabs();
+      syncViewport();
+    }
+    setStatus(`Switched to ${workspaceLabels[name]} workspace`);
+  }
+
   function renderTabs() {
+    const w = ws();
     els.tabs.innerHTML = "";
-    for (const tab of tabs) {
-      const btn = document.createElement("div");
-      btn.className = "tab" + (tab.id === activeTabId ? " active" : "");
-      btn.setAttribute("role", "tab");
-      btn.setAttribute("aria-selected", tab.id === activeTabId ? "true" : "false");
-      btn.innerHTML = `<span class="tab-title"></span><button class="tab-close" title="Close tab" aria-label="Close tab">✕</button>`;
-      btn.querySelector(".tab-title").textContent = tab.title;
-      btn.addEventListener("click", (e) => {
+    for (const tab of w.tabs) {
+      const el = document.createElement("div");
+      el.className = "tab" + (tab.id === w.activeTabId ? " active" : "");
+      el.setAttribute("role", "tab");
+      el.setAttribute("aria-selected", tab.id === w.activeTabId ? "true" : "false");
+      el.innerHTML = `<span class="tab-dot"></span><span class="tab-title"></span><button class="tab-close" title="Close tab">✕</button>`;
+      el.querySelector(".tab-title").textContent = tab.title;
+      el.addEventListener("click", (e) => {
         if (e.target.classList.contains("tab-close")) {
           closeTab(tab.id);
           return;
         }
-        activeTabId = tab.id;
+        w.activeTabId = tab.id;
+        readerMode = false;
         renderTabs();
         syncViewport();
       });
-      els.tabs.appendChild(btn);
+      els.tabs.appendChild(el);
     }
   }
 
@@ -204,19 +289,23 @@
     tab.history = tab.history.slice(0, tab.index + 1);
     tab.history.push(resolved);
     tab.index = tab.history.length - 1;
+    readerMode = false;
 
+    await call("record_history", { title: tab.title, url: resolved });
     renderTabs();
     syncViewport();
-    setStatus(`Loaded ${tab.title}`);
+    setStatus(`Opened ${tab.title}`);
 
     if (resolved !== "about:blank") {
       const media = await call("detect_media", { url: resolved });
       if (media) {
         els.mediaDot.classList.remove("hidden");
+        els.sbMediaPip.classList.remove("hidden");
         els.videoUrlInput.value = media.url;
-        els.mediaDetectedHint.textContent = `Detected: ${media.label}`;
+        els.mediaDetectedHint.textContent = `Detected: ${media.label} — ready for fast download`;
       } else {
         els.mediaDot.classList.add("hidden");
+        els.sbMediaPip.classList.add("hidden");
       }
     }
   }
@@ -224,6 +313,18 @@
   function syncViewport() {
     const tab = currentTab();
     if (!tab) return;
+
+    els.readerBtn.classList.toggle("active", readerMode);
+    if (readerMode) {
+      els.newTabPage.classList.add("hidden");
+      els.webFrame.classList.add("hidden");
+      els.readerView.classList.remove("hidden");
+      els.readerTitle.textContent = tab.title === "New Tab" ? "LeanBrowser Reader Mode" : tab.title;
+      els.readerUrl.textContent = tab.url;
+      return;
+    }
+
+    els.readerView.classList.add("hidden");
     if (tab.url === "about:blank") {
       els.urlInput.value = "";
       els.newTabPage.classList.remove("hidden");
@@ -235,27 +336,101 @@
       els.webFrame.classList.remove("hidden");
       els.webFrame.src = tab.url;
     }
-    els.bookmarkBtn.textContent = local.bookmarks.has(tab.url) ? "★" : "☆";
+
+    const isBookmarked = local.bookmarks.some((b) => b.url === tab.url);
+    els.bookmarkBtn.textContent = isBookmarked ? "★" : "☆";
   }
 
-  function togglePanel(id) {
-    const panelIds = ["shield-panel", "download-panel", "vpn-panel"];
-    for (const pid of panelIds) {
+  const PANEL_IDS = [
+    "shield-panel",
+    "download-panel",
+    "vpn-panel",
+    "bookmarks-panel",
+    "history-panel",
+    "settings-panel",
+  ];
+
+  function togglePanel(id, forceOpen = null) {
+    for (const pid of PANEL_IDS) {
       const el = $(pid);
-      if (pid === id) el.classList.toggle("hidden");
-      else el.classList.add("hidden");
+      if (pid === id) {
+        if (forceOpen === true) el.classList.remove("hidden");
+        else if (forceOpen === false) el.classList.add("hidden");
+        else el.classList.toggle("hidden");
+      } else {
+        el.classList.add("hidden");
+      }
     }
+  }
+
+  function formatSaved(count) {
+    const kb = count * 42;
+    if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`;
+    return `${kb} KB`;
   }
 
   async function refreshAdBlockUI() {
     const stats = await call("get_adblock_stats");
     if (!stats) return;
     els.adblockToggle.checked = stats.enabled;
-    els.shieldDot.className = "dot " + (stats.enabled ? "green" : "gray");
+    els.shieldBtn.classList.toggle("paused", !stats.enabled);
     els.blockedCount.textContent = stats.total_blocked;
     els.panelBlockedCount.textContent = stats.total_blocked;
     els.ntpBlockedStat.textContent = stats.total_blocked;
+    els.ntpDataStat.textContent = formatSaved(stats.total_blocked);
+    els.panelDataSaved.textContent = formatSaved(stats.total_blocked);
+    els.ntpTimeStat.textContent = `${(stats.total_blocked * 0.05).toFixed(1)}s`;
     els.ntpRulesStat.textContent = stats.rule_count;
+  }
+
+  async function renderBookmarks() {
+    const list = (await call("list_bookmarks")) || local.bookmarks;
+    els.bmItems.innerHTML = "";
+    els.bookmarksPanelList.innerHTML = "";
+    if (!list.length) {
+      els.bookmarksPanelList.innerHTML = `<div class="empty-msg">No bookmarks yet.</div>`;
+      return;
+    }
+    for (const bm of list) {
+      const chip = document.createElement("button");
+      chip.className = "bm-item";
+      chip.textContent = bm.title;
+      chip.title = bm.url;
+      chip.addEventListener("click", () => navigate(bm.url));
+      els.bmItems.appendChild(chip);
+
+      const row = document.createElement("button");
+      row.className = "list-item";
+      row.innerHTML = `<div class="url"></div><div class="meta"></div>`;
+      row.querySelector(".url").textContent = bm.title;
+      row.querySelector(".meta").textContent = bm.url;
+      row.addEventListener("click", () => {
+        navigate(bm.url);
+        togglePanel(null);
+      });
+      els.bookmarksPanelList.appendChild(row);
+    }
+  }
+
+  async function renderHistory() {
+    const list = (await call("list_history")) || local.history;
+    els.historyPanelList.innerHTML = "";
+    if (!list.length) {
+      els.historyPanelList.innerHTML = `<div class="empty-msg">No history yet.</div>`;
+      return;
+    }
+    for (const h of list) {
+      const row = document.createElement("button");
+      row.className = "list-item";
+      row.innerHTML = `<div class="url"></div><div class="meta"></div>`;
+      row.querySelector(".url").textContent = h.title || h.url;
+      row.querySelector(".meta").textContent = h.url;
+      row.addEventListener("click", () => {
+        navigate(h.url);
+        togglePanel(null);
+      });
+      els.historyPanelList.appendChild(row);
+    }
   }
 
   function renderDownloads(list) {
@@ -279,11 +454,14 @@
     if (!status) return;
     const isConnected = status.state && typeof status.state === "object" && "Connected" in status.state;
     els.vpnDot.className = "dot " + (isConnected ? "green" : "gray");
+    els.sbVpnPip.className = "sb-pip " + (isConnected ? "" : "gray");
     els.vpnLabel.textContent = isConnected ? "VPN On" : "VPN";
     els.ntpVpnStat.textContent = isConnected ? "On" : "Off";
-    els.vpnStatusText.textContent = isConnected
-      ? `Connected: ${status.active_profile || ""}`
-      : "Disconnected";
+    els.vpnHero.classList.toggle("connected", isConnected);
+    els.vpnStatusText.textContent = isConnected ? `Connected` : "Disconnected";
+    els.vpnSubText.textContent = isConnected
+      ? `Encrypted via ${status.active_profile || "WireGuard"}`
+      : "Your real IP is exposed";
     els.vpnToggleBtn.textContent = isConnected ? "Disconnect" : "Connect";
 
     els.vpnProfileSelect.innerHTML = "";
@@ -303,13 +481,95 @@
     }
   }
 
-  // Event wiring
+  function setTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    els.settingsThemeToggle.checked = theme === "light";
+    setStatus(`Switched to ${theme} theme`);
+  }
+
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute("data-theme") || "dark";
+    setTheme(cur === "dark" ? "light" : "dark");
+  }
+
+  // Command Palette (Ctrl/Cmd+K)
+  const commands = [
+    { label: "New Tab", hint: "Ctrl/⌘ T", run: () => createTab("about:blank") },
+    { label: "Toggle Reader Mode", hint: "Firefox-style", run: () => { readerMode = !readerMode; syncViewport(); } },
+    { label: "Open Video Downloader", hint: "yt-dlp 8×", run: () => togglePanel("download-panel", true) },
+    { label: "Open Shields & Ad Blocker", hint: "Brave-style", run: () => togglePanel("shield-panel", true) },
+    { label: "Open WireGuard VPN", hint: "Built-in", run: () => togglePanel("vpn-panel", true) },
+    { label: "Switch Light / Dark Theme", hint: "Appearance", run: () => toggleTheme() },
+    { label: "Workspace: Work", hint: "Opera-style", run: () => switchWorkspace("work") },
+    { label: "Workspace: Media", hint: "Opera-style", run: () => switchWorkspace("media") },
+    { label: "Workspace: Personal", hint: "Opera-style", run: () => switchWorkspace("personal") },
+  ];
+
+  function openPalette() {
+    els.paletteBackdrop.classList.remove("hidden");
+    els.paletteInput.value = "";
+    renderPalette("");
+    els.paletteInput.focus();
+  }
+
+  function closePalette() {
+    els.paletteBackdrop.classList.add("hidden");
+  }
+
+  function renderPalette(query) {
+    const q = query.trim().toLowerCase();
+    els.paletteList.innerHTML = "";
+    const filtered = commands.filter((c) => !q || c.label.toLowerCase().includes(q));
+    for (const cmd of filtered) {
+      const btn = document.createElement("button");
+      btn.className = "palette-item";
+      btn.innerHTML = `<span></span><small></small>`;
+      btn.querySelector("span").textContent = cmd.label;
+      btn.querySelector("small").textContent = cmd.hint;
+      btn.addEventListener("click", () => {
+        closePalette();
+        cmd.run();
+      });
+      els.paletteList.appendChild(btn);
+    }
+    if (q) {
+      const go = document.createElement("button");
+      go.className = "palette-item";
+      go.innerHTML = `<span>Go to / Search "${query}"</span><small>Enter</small>`;
+      go.addEventListener("click", () => {
+        closePalette();
+        navigate(query);
+      });
+      els.paletteList.appendChild(go);
+    }
+  }
+
+  // Event Wiring
+  els.sidebarToggle.addEventListener("click", () => els.sidebar.classList.toggle("collapsed"));
+  document.querySelectorAll(".ws-btn").forEach((b) => {
+    b.addEventListener("click", () => switchWorkspace(b.dataset.workspace));
+  });
+  $("sb-bookmarks").addEventListener("click", async () => {
+    await renderBookmarks();
+    togglePanel("bookmarks-panel");
+  });
+  $("sb-history").addEventListener("click", async () => {
+    await renderHistory();
+    togglePanel("history-panel");
+  });
+  $("sb-downloads").addEventListener("click", () => togglePanel("download-panel"));
+  $("sb-vpn").addEventListener("click", () => togglePanel("vpn-panel"));
+  $("sb-theme").addEventListener("click", toggleTheme);
+  $("sb-settings").addEventListener("click", () => togglePanel("settings-panel"));
+
   els.newTabBtn.addEventListener("click", () => createTab("about:blank"));
+  els.cmdPaletteBtn.addEventListener("click", openPalette);
   els.backBtn.addEventListener("click", () => {
     const t = currentTab();
     if (t && t.index > 0) {
       t.index -= 1;
       t.url = t.history[t.index];
+      readerMode = false;
       syncViewport();
     }
   });
@@ -318,6 +578,7 @@
     if (t && t.index < t.history.length - 1) {
       t.index += 1;
       t.url = t.history[t.index];
+      readerMode = false;
       syncViewport();
     }
   });
@@ -331,22 +592,47 @@
     e.preventDefault();
     navigate(els.ntpSearchInput.value);
   });
-  document.querySelectorAll(".shortcut").forEach((btn) => {
-    btn.addEventListener("click", () => navigate(btn.dataset.url));
+
+  document.querySelectorAll(".dial-card").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.action === "open-vpn") togglePanel("vpn-panel", true);
+      else if (btn.dataset.url) navigate(btn.dataset.url);
+    });
+  });
+
+  els.readerBtn.addEventListener("click", () => {
+    readerMode = !readerMode;
+    syncViewport();
+    setStatus(readerMode ? "Reader Mode enabled" : "Reader Mode exited");
+  });
+  els.readerCloseBtn.addEventListener("click", () => {
+    readerMode = false;
+    syncViewport();
   });
 
   els.bookmarkBtn.addEventListener("click", async () => {
     const t = currentTab();
     if (!t || t.url === "about:blank") return;
     await call("add_bookmark", { title: t.title, url: t.url });
-    local.bookmarks.add(t.url);
+    await renderBookmarks();
     els.bookmarkBtn.textContent = "★";
     setStatus(`Bookmarked ${t.title}`);
   });
 
+  els.bmBarToggle.addEventListener("click", () => {
+    els.bookmarksBar.classList.add("hidden");
+    els.settingsBmToggle.checked = false;
+  });
+  els.settingsBmToggle.addEventListener("change", (e) => {
+    els.bookmarksBar.classList.toggle("hidden", !e.target.checked);
+  });
+  els.settingsThemeToggle.addEventListener("change", (e) => {
+    setTheme(e.target.checked ? "light" : "dark");
+  });
+
+  els.omniVpnChip.addEventListener("click", () => togglePanel("vpn-panel"));
   els.shieldBtn.addEventListener("click", () => togglePanel("shield-panel"));
   els.downloadBtn.addEventListener("click", () => togglePanel("download-panel"));
-  els.vpnBtn.addEventListener("click", () => togglePanel("vpn-panel"));
   document.querySelectorAll("[data-close]").forEach((btn) => {
     btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden"));
   });
@@ -354,13 +640,28 @@
   els.adblockToggle.addEventListener("change", async (e) => {
     await call("toggle_adblock", { enabled: e.target.checked });
     await refreshAdBlockUI();
-    setStatus(e.target.checked ? "Ad blocker enabled" : "Ad blocker paused");
+    setStatus(e.target.checked ? "Shields enabled" : "Shields paused");
   });
 
   els.simulateBlockBtn.addEventListener("click", async () => {
     const blocked = await call("check_adblock", { url: "https://stats.doubleclick.net/r/collect" });
     await refreshAdBlockUI();
-    setStatus(blocked ? "Blocked stats.doubleclick.net" : "Allowed (shield is paused)");
+    setStatus(blocked ? "Blocked stats.doubleclick.net" : "Allowed (shields paused)");
+  });
+
+  els.simulateBurstBtn.addEventListener("click", async () => {
+    const trackers = [
+      "https://stats.doubleclick.net/a",
+      "https://pagead2.googlesyndication.com/b",
+      "https://googleadservices.com/c",
+      "https://googletagmanager.com/d",
+      "https://taboola.com/e",
+      "https://outbrain.com/f",
+    ];
+    let n = 0;
+    for (const u of trackers) if (await call("check_adblock", { url: u })) n++;
+    await refreshAdBlockUI();
+    setStatus(n > 0 ? `Shields blocked ${n} trackers on page` : "Shields are paused");
   });
 
   els.startDownloadBtn.addEventListener("click", async () => {
@@ -369,8 +670,7 @@
     const quality = els.videoQuality.value;
     try {
       await call("start_video_download", { url, quality });
-      const list = await call("list_downloads");
-      renderDownloads(list);
+      renderDownloads(await call("list_downloads"));
       setStatus(`Queued video download (${quality})`);
     } catch (err) {
       setStatus(`Download error: ${err}`);
@@ -378,7 +678,7 @@
   });
 
   els.vpnImportBtn.addEventListener("click", async () => {
-    const name = els.vpnProfileName.value.trim() || "Custom WireGuard";
+    const name = els.vpnProfileName.value.trim() || "Singapore Fast";
     const config = els.vpnConfigInput.value.trim();
     try {
       const status = await call("import_vpn_profile", { name, config });
@@ -407,7 +707,21 @@
     }
   });
 
-  // Keyboard shortcuts
+  els.paletteBackdrop.addEventListener("click", (e) => {
+    if (e.target === els.paletteBackdrop) closePalette();
+  });
+  els.paletteInput.addEventListener("input", (e) => renderPalette(e.target.value));
+  els.paletteInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const q = els.paletteInput.value.trim();
+      closePalette();
+      if (q) navigate(q);
+    } else if (e.key === "Escape") {
+      closePalette();
+    }
+  });
+
   window.addEventListener("keydown", (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "t") {
       e.preventDefault();
@@ -418,12 +732,21 @@
       els.urlInput.select();
     } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
       e.preventDefault();
-      if (activeTabId != null) closeTab(activeTabId);
+      const t = currentTab();
+      if (t) closeTab(t.id);
+    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (els.paletteBackdrop.classList.contains("hidden")) openPalette();
+      else closePalette();
+    } else if (e.key === "Escape") {
+      closePalette();
+      togglePanel(null);
     }
   });
 
   // Boot
   createTab("about:blank");
   refreshAdBlockUI();
+  renderBookmarks();
   call("get_vpn_status").then(renderVpnStatus);
 })();

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,178 +7,393 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="browser-shell">
-    <!-- Tab Bar -->
-    <header class="tab-bar" role="tablist" aria-label="Browser tabs">
-      <div class="tabs-scroll" id="tabs-container"></div>
-      <button class="icon-btn" id="new-tab-btn" title="New tab (Ctrl/Cmd+T)" aria-label="New tab">+</button>
-    </header>
-
-    <!-- Navigation & Action Bar -->
-    <nav class="toolbar" aria-label="Navigation">
-      <div class="nav-group">
-        <button class="icon-btn" id="back-btn" title="Back" aria-label="Back">←</button>
-        <button class="icon-btn" id="forward-btn" title="Forward" aria-label="Forward">→</button>
-        <button class="icon-btn" id="reload-btn" title="Reload" aria-label="Reload">↻</button>
-      </div>
-
-      <form class="omnibox" id="omnibox-form" autocomplete="off">
-        <span class="lock-dot" id="security-indicator" title="Connection status">●</span>
-        <input
-          id="url-input"
-          type="text"
-          placeholder="Search or enter website URL..."
-          aria-label="Address bar"
-          spellcheck="false"
-        />
-        <button type="button" class="icon-btn tiny" id="bookmark-btn" title="Bookmark page" aria-label="Bookmark">☆</button>
-      </form>
-
-      <div class="action-group">
-        <button class="pill-btn" id="shield-btn" title="Built-in Ad Blocker">
-          <span class="dot green" id="shield-dot"></span>
-          <span>Ads</span>
-          <span class="badge" id="blocked-count">0</span>
+  <div class="app-frame">
+    <!-- Opera-inspired slim left sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Quick sidebar">
+      <div class="sidebar-top">
+        <button class="sb-btn brand-sb" id="sidebar-toggle" title="Toggle sidebar" aria-label="Toggle sidebar">
+          <span class="mini-logo">L</span>
         </button>
 
-        <button class="pill-btn" id="download-btn" title="Video Downloader">
-          <span>↓ Video</span>
-          <span class="badge hidden" id="media-dot">●</span>
-        </button>
+        <div class="sb-divider"></div>
 
-        <button class="pill-btn" id="vpn-btn" title="Built-in WireGuard VPN">
-          <span class="dot gray" id="vpn-dot"></span>
-          <span id="vpn-label">VPN</span>
+        <!-- Opera Workspaces -->
+        <button class="sb-btn ws-btn active" data-workspace="personal" title="Personal workspace" aria-label="Personal workspace">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-6 8-6s8 2 8 6"/></svg>
+        </button>
+        <button class="sb-btn ws-btn" data-workspace="work" title="Work workspace" aria-label="Work workspace">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+        <button class="sb-btn ws-btn" data-workspace="media" title="Media workspace" aria-label="Media workspace">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
         </button>
       </div>
-    </nav>
 
-    <!-- Active Viewport -->
-    <main class="viewport" id="viewport">
-      <!-- New Tab / Start Page -->
-      <section class="new-tab-page" id="new-tab-page">
-        <div class="ntp-inner">
-          <div class="ntp-brand">
-            <div class="logo-mark">L</div>
-            <h1>LeanBrowser</h1>
-            <p class="subtitle">Fast. Private. Zero bloat.</p>
+      <div class="sidebar-bottom">
+        <button class="sb-btn" id="sb-bookmarks" title="Bookmarks" aria-label="Bookmarks">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>
+        </button>
+        <button class="sb-btn" id="sb-history" title="History" aria-label="History">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        </button>
+        <button class="sb-btn" id="sb-downloads" title="Video Downloader & Queue" aria-label="Downloads">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+          <span class="sb-pip hidden" id="sb-media-pip"></span>
+        </button>
+        <button class="sb-btn" id="sb-vpn" title="Built-in WireGuard VPN" aria-label="VPN">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 6v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V6l-8-4z"/><path d="m9 12 2 2 4-4"/></svg>
+          <span class="sb-pip gray" id="sb-vpn-pip"></span>
+        </button>
+        <button class="sb-btn" id="sb-theme" title="Switch light/dark theme" aria-label="Switch theme">
+          <svg viewBox="0 0 24 24" id="theme-icon" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        </button>
+        <button class="sb-btn" id="sb-settings" title="Settings & shortcuts" aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1-2 2-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V20h-2.8v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1-2-2 .1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H4v-2.8h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8L5.2 8l2-2 .1.1a1.6 1.6 0 0 0 1.8.3 1.6 1.6 0 0 0 1-1.5V4h2.8v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1 2 2-.1.1a1.6 1.6 0 0 0-.3 1.8 1.6 1.6 0 0 0 1.5 1h.1v2.8h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Browser Column -->
+    <div class="browser-shell">
+      <!-- Chrome-inspired tab strip with workspace badge -->
+      <header class="tab-bar" role="tablist" aria-label="Browser tabs">
+        <span class="ws-chip" id="ws-chip">Personal</span>
+        <div class="tabs-scroll" id="tabs-container"></div>
+        <button class="icon-btn tab-add" id="new-tab-btn" title="New tab (Ctrl/Cmd+T)" aria-label="New tab">+</button>
+        <div class="tab-bar-spacer"></div>
+        <button class="icon-btn tiny-pill" id="cmd-palette-btn" title="Quick commands (Ctrl/Cmd+K)" aria-label="Quick commands">⌘K</button>
+      </header>
+
+      <!-- Navigation & Omnibox Toolbar -->
+      <nav class="toolbar" aria-label="Navigation">
+        <div class="nav-group">
+          <button class="icon-btn" id="back-btn" title="Back" aria-label="Back">
+            <svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <button class="icon-btn" id="forward-btn" title="Forward" aria-label="Forward">
+            <svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
+          <button class="icon-btn" id="reload-btn" title="Reload" aria-label="Reload">
+            <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>
+          </button>
+        </div>
+
+        <!-- Chrome pill omnibox with Brave Shields & Firefox Reader Mode inside -->
+        <form class="omnibox" id="omnibox-form" autocomplete="off">
+          <button type="button" class="omni-chip vpn-chip" id="omni-vpn-chip" title="VPN status">
+            <span class="dot gray" id="vpn-dot"></span>
+            <span id="vpn-label">VPN</span>
+          </button>
+
+          <span class="omni-lock" id="security-indicator" title="Private & Encrypted">
+            <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+          </span>
+
+          <input
+            id="url-input"
+            type="text"
+            placeholder="Search DuckDuckGo or enter URL..."
+            aria-label="Address bar"
+            spellcheck="false"
+          />
+
+          <div class="omni-actions">
+            <!-- Firefox Reader Mode -->
+            <button type="button" class="omni-icon" id="reader-btn" title="Toggle Reader Mode" aria-label="Reader Mode">
+              <svg viewBox="0 0 24 24"><path d="M4 6h16M4 10h12M4 14h16M4 18h10"/></svg>
+            </button>
+
+            <!-- Bookmark Star -->
+            <button type="button" class="omni-icon" id="bookmark-btn" title="Bookmark this page" aria-label="Bookmark">☆</button>
+
+            <!-- Brave Shields Pill -->
+            <button type="button" class="shields-pill" id="shield-btn" title="Brave-style Shields">
+              <span class="shield-glyph">🛡</span>
+              <span id="blocked-count">0</span>
+            </button>
           </div>
+        </form>
 
-          <form class="ntp-search" id="ntp-search-form" autocomplete="off">
-            <input id="ntp-search-input" type="text" placeholder="Search the web or type a URL..." />
-            <button type="submit">Go</button>
-          </form>
+        <div class="action-group">
+          <button class="pill-btn accent-soft" id="download-btn" title="Fast Video Downloader">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+            <span>Video</span>
+            <span class="live-dot hidden" id="media-dot"></span>
+          </button>
+        </div>
+      </nav>
 
-          <div class="status-strip">
-            <div class="stat-card">
-              <strong id="ntp-blocked-stat">0</strong>
-              <span>Ads blocked</span>
+      <!-- Chrome-inspired Bookmarks Bar (toggleable) -->
+      <div class="bookmarks-bar" id="bookmarks-bar" aria-label="Bookmarks bar">
+        <div class="bm-items" id="bm-items"></div>
+        <button class="bm-hide" id="bm-bar-toggle" title="Hide bookmarks bar">✕</button>
+      </div>
+
+      <!-- Main Viewport -->
+      <main class="viewport" id="viewport">
+        <!-- Brave + Opera inspired Start / New Tab Page -->
+        <section class="new-tab-page" id="new-tab-page">
+          <div class="ntp-ambient" aria-hidden="true"></div>
+          <div class="ntp-inner">
+            <!-- Brave Privacy Stats Ribbon -->
+            <div class="brave-stats">
+              <div class="b-stat">
+                <strong id="ntp-blocked-stat">0</strong>
+                <span>Ads & trackers blocked</span>
+              </div>
+              <div class="b-stat">
+                <strong id="ntp-data-stat">0 KB</strong>
+                <span>Est. bandwidth saved</span>
+              </div>
+              <div class="b-stat">
+                <strong id="ntp-time-stat">0.0s</strong>
+                <span>Est. time saved</span>
+              </div>
+              <div class="b-stat">
+                <strong id="ntp-vpn-stat">Off</strong>
+                <span>WireGuard VPN</span>
+              </div>
             </div>
-            <div class="stat-card">
-              <strong id="ntp-rules-stat">43</strong>
-              <span>Filter rules</span>
+
+            <div class="ntp-hero">
+              <div class="logo-mark">L</div>
+              <div>
+                <h1>LeanBrowser</h1>
+                <p class="subtitle">Best of Opera, Chrome, Firefox & Brave — minus the bloat.</p>
+              </div>
             </div>
-            <div class="stat-card">
-              <strong id="ntp-vpn-stat">Off</strong>
-              <span>WireGuard VPN</span>
+
+            <form class="ntp-search" id="ntp-search-form" autocomplete="off">
+              <svg class="search-svg" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input id="ntp-search-input" type="text" placeholder="Search the web privately or type a URL..." />
+              <button type="submit">Go</button>
+            </form>
+
+            <!-- Opera-style Speed Dial Grid -->
+            <div class="speed-dial-wrap">
+              <div class="section-row">
+                <span class="section-label">Speed Dial</span>
+                <span class="section-hint">Click to open · Ctrl+K for commands</span>
+              </div>
+              <div class="speed-dial" id="shortcuts">
+                <button class="dial-card" data-url="https://duckduckgo.com">
+                  <span class="dial-icon" style="--c:#de5833">D</span>
+                  <strong>DuckDuckGo</strong>
+                  <small>Private Search</small>
+                </button>
+                <button class="dial-card" data-url="https://news.ycombinator.com">
+                  <span class="dial-icon" style="--c:#ff6600">Y</span>
+                  <strong>Hacker News</strong>
+                  <small>Tech Feed</small>
+                </button>
+                <button class="dial-card" data-url="https://github.com">
+                  <span class="dial-icon" style="--c:#6e40c9">G</span>
+                  <strong>GitHub</strong>
+                  <small>Code & Repos</small>
+                </button>
+                <button class="dial-card" data-url="https://en.wikipedia.org">
+                  <span class="dial-icon" style="--c:#3366cc">W</span>
+                  <strong>Wikipedia</strong>
+                  <small>Encyclopedia</small>
+                </button>
+                <button class="dial-card" data-url="https://www.youtube.com/watch?v=dQw4w9WgXcQ">
+                  <span class="dial-icon" style="--c:#e62117">▶</span>
+                  <strong>Sample Video</strong>
+                  <small>Auto-detects download</small>
+                </button>
+                <button class="dial-card" data-action="open-vpn">
+                  <span class="dial-icon" style="--c:#2ecc71">🛡</span>
+                  <strong>WireGuard VPN</strong>
+                  <small>Import & connect</small>
+                </button>
+              </div>
+            </div>
+
+            <!-- Compact Engine Pills -->
+            <div class="feature-pills">
+              <span class="f-pill"><i class="dot green"></i> AdBlock Ready (<b id="ntp-rules-stat">43</b> rules)</span>
+              <span class="f-pill"><i class="dot blue"></i> yt-dlp 8× Fast Video</span>
+              <span class="f-pill"><i class="dot purple"></i> WireGuard VPN</span>
+              <span class="f-pill"><i class="dot amber"></i> Reader Mode</span>
             </div>
           </div>
+        </section>
 
-          <div class="shortcuts" id="shortcuts">
-            <button class="shortcut" data-url="https://duckduckgo.com">DuckDuckGo</button>
-            <button class="shortcut" data-url="https://news.ycombinator.com">Hacker News</button>
-            <button class="shortcut" data-url="https://github.com">GitHub</button>
-            <button class="shortcut" data-url="https://www.youtube.com/watch?v=dQw4w9WgXcQ">Sample Video</button>
+        <!-- Embedded Web Frame -->
+        <iframe
+          id="web-frame"
+          class="web-frame hidden"
+          title="Web page"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+        ></iframe>
+
+        <!-- Firefox-inspired Reader Mode View -->
+        <article class="reader-view hidden" id="reader-view" aria-label="Reader Mode">
+          <div class="reader-inner">
+            <div class="reader-toolbar">
+              <span class="reader-badge">Reader Mode · Distraction-Free</span>
+              <button class="secondary-btn small" id="reader-close-btn">Exit Reader</button>
+            </div>
+            <h1 id="reader-title">Clean Reading View</h1>
+            <p class="reader-meta" id="reader-meta">LeanBrowser stripped ads, trackers, popups, and clutter.</p>
+            <hr />
+            <p>
+              In the native Tauri desktop build, Reader Mode extracts the main article content from the active WebView
+              and renders it with high-contrast, comfortable typography—just like Firefox.
+            </p>
+            <p>
+              Current page: <code id="reader-url">about:blank</code>
+            </p>
+            <blockquote>
+              “Fast and lean isn’t just fewer megabytes—it’s fewer distractions between you and the web.”
+            </blockquote>
+          </div>
+        </article>
+
+        <!-- Popover Panels (Right edge) -->
+        <aside class="panel hidden" id="shield-panel" aria-label="Shields panel">
+          <div class="panel-header">
+            <h2>Shields & Privacy</h2>
+            <button class="icon-btn tiny" data-close="shield-panel">✕</button>
+          </div>
+          <div class="panel-row">
+            <div>
+              <strong>Built-in Ad Blocker</strong>
+              <div class="muted">EasyList + tracker rules</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="adblock-toggle" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="panel-metric-grid">
+            <div class="mini-stat">
+              <span class="big-num green-text" id="panel-blocked-count">0</span>
+              <span class="muted">Blocked</span>
+            </div>
+            <div class="mini-stat">
+              <span class="big-num" id="panel-data-saved">0 KB</span>
+              <span class="muted">Data Saved</span>
+            </div>
+          </div>
+          <div class="panel-section">
+            <button class="secondary-btn full" id="simulate-block-btn">Test blocker (doubleclick.net)</button>
+            <button class="secondary-btn full" id="simulate-burst-btn">Simulate page with 6 trackers</button>
+          </div>
+        </aside>
+
+        <aside class="panel hidden" id="download-panel" aria-label="Video Downloader panel">
+          <div class="panel-header">
+            <h2>Fast Video Downloader</h2>
+            <button class="icon-btn tiny" data-close="download-panel">✕</button>
+          </div>
+          <div class="panel-section">
+            <label class="field-label" for="video-url-input">Video or Stream URL</label>
+            <input id="video-url-input" class="text-input" type="text" placeholder="https://... (.mp4, .m3u8, YouTube, Vimeo)" />
+            <div class="inline-row">
+              <select id="video-quality" class="select-input" aria-label="Video quality">
+                <option value="Best">Best Quality</option>
+                <option value="P1080">1080p HD</option>
+                <option value="P720" selected>720p Fast</option>
+                <option value="P480">480p Lite</option>
+                <option value="AudioOnly">Audio (MP3)</option>
+              </select>
+              <button class="primary-btn" id="start-download-btn">Download</button>
+            </div>
+            <p class="hint" id="media-detected-hint">yt-dlp engine with 8 concurrent fragments + ffmpeg muxing.</p>
+          </div>
+          <div class="panel-section">
+            <div class="field-label">Queue</div>
+            <div id="downloads-list" class="list-stack">
+              <div class="empty-msg">No downloads yet.</div>
+            </div>
+          </div>
+        </aside>
+
+        <aside class="panel hidden" id="vpn-panel" aria-label="WireGuard VPN panel">
+          <div class="panel-header">
+            <h2>Built-in VPN (WireGuard)</h2>
+            <button class="icon-btn tiny" data-close="vpn-panel">✕</button>
+          </div>
+          <div class="vpn-hero" id="vpn-hero">
+            <div>
+              <strong id="vpn-status-text">Disconnected</strong>
+              <div class="muted" id="vpn-sub-text">Your real IP is exposed</div>
+            </div>
+            <button class="primary-btn small" id="vpn-toggle-btn">Connect</button>
+          </div>
+          <div class="panel-section">
+            <label class="field-label" for="vpn-profile-select">Saved Profiles</label>
+            <select id="vpn-profile-select" class="select-input full"></select>
+          </div>
+          <div class="panel-section">
+            <label class="field-label" for="vpn-config-input">Import WireGuard .conf</label>
+            <input id="vpn-profile-name" class="text-input" type="text" placeholder="e.g. Singapore Fast" />
+            <textarea id="vpn-config-input" class="textarea-input" rows="4" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.66.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = sg1.example.vpn:51820"></textarea>
+            <button class="secondary-btn full" id="vpn-import-btn">Import Profile</button>
+            <p class="hint" id="vpn-feedback"></p>
+          </div>
+        </aside>
+
+        <aside class="panel hidden" id="bookmarks-panel" aria-label="Bookmarks panel">
+          <div class="panel-header">
+            <h2>Bookmarks</h2>
+            <button class="icon-btn tiny" data-close="bookmarks-panel">✕</button>
+          </div>
+          <div id="bookmarks-panel-list" class="list-stack"></div>
+        </aside>
+
+        <aside class="panel hidden" id="history-panel" aria-label="History panel">
+          <div class="panel-header">
+            <h2>History</h2>
+            <button class="icon-btn tiny" data-close="history-panel">✕</button>
+          </div>
+          <div id="history-panel-list" class="list-stack"></div>
+        </aside>
+
+        <aside class="panel hidden" id="settings-panel" aria-label="Settings panel">
+          <div class="panel-header">
+            <h2>Settings</h2>
+            <button class="icon-btn tiny" data-close="settings-panel">✕</button>
+          </div>
+          <div class="panel-row">
+            <span>Bookmarks bar</span>
+            <label class="switch">
+              <input type="checkbox" id="settings-bm-toggle" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="panel-row">
+            <span>Light theme</span>
+            <label class="switch">
+              <input type="checkbox" id="settings-theme-toggle" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="panel-section">
+            <div class="field-label">Keyboard Shortcuts</div>
+            <div class="shortcut-row"><span>New tab</span><kbd>Ctrl/⌘ T</kbd></div>
+            <div class="shortcut-row"><span>Close tab</span><kbd>Ctrl/⌘ W</kbd></div>
+            <div class="shortcut-row"><span>Focus address</span><kbd>Ctrl/⌘ L</kbd></div>
+            <div class="shortcut-row"><span>Command palette</span><kbd>Ctrl/⌘ K</kbd></div>
+          </div>
+        </aside>
+
+        <!-- Chrome/Arc-inspired Quick Command Palette (Ctrl/Cmd+K) -->
+        <div class="palette-backdrop hidden" id="palette-backdrop">
+          <div class="palette" role="dialog" aria-label="Quick commands">
+            <input id="palette-input" type="text" placeholder="Type a command, URL, or search..." autocomplete="off" />
+            <div class="palette-list" id="palette-list"></div>
           </div>
         </div>
-      </section>
+      </main>
 
-      <!-- Web Frame -->
-      <iframe
-        id="web-frame"
-        class="web-frame hidden"
-        title="Web page"
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-      ></iframe>
-
-      <!-- Side Popover Panels -->
-      <aside class="panel hidden" id="shield-panel" aria-label="Ad Blocker panel">
-        <div class="panel-header">
-          <h2>Ad & Tracker Shield</h2>
-          <button class="icon-btn tiny" data-close="shield-panel">✕</button>
-        </div>
-        <div class="panel-row">
-          <span>Protection</span>
-          <label class="switch">
-            <input type="checkbox" id="adblock-toggle" checked />
-            <span class="slider"></span>
-          </label>
-        </div>
-        <div class="panel-metric">
-          <div class="big-num" id="panel-blocked-count">0</div>
-          <div class="muted">Trackers & ads blocked this session</div>
-        </div>
-        <div class="panel-section">
-          <button class="secondary-btn full" id="simulate-block-btn">Test filter check (doubleclick.net)</button>
-        </div>
-      </aside>
-
-      <aside class="panel hidden" id="download-panel" aria-label="Video Downloader panel">
-        <div class="panel-header">
-          <h2>Fast Video Downloader</h2>
-          <button class="icon-btn tiny" data-close="download-panel">✕</button>
-        </div>
-        <div class="panel-section">
-          <label class="field-label" for="video-url-input">Video / Stream URL</label>
-          <input id="video-url-input" class="text-input" type="text" placeholder="https://... (.mp4, .m3u8, YouTube, Vimeo)" />
-          <div class="inline-row">
-            <select id="video-quality" class="select-input" aria-label="Video quality">
-              <option value="Best">Best Quality</option>
-              <option value="P1080">1080p HD</option>
-              <option value="P720" selected>720p Fast</option>
-              <option value="P480">480p Lite</option>
-              <option value="AudioOnly">Audio (MP3)</option>
-            </select>
-            <button class="primary-btn" id="start-download-btn">Download</button>
-          </div>
-          <p class="hint" id="media-detected-hint">Uses yt-dlp with 8 concurrent fragments + ffmpeg muxing.</p>
-        </div>
-        <div class="panel-section">
-          <div class="field-label">Queue</div>
-          <div id="downloads-list" class="list-stack">
-            <div class="empty-msg">No downloads yet.</div>
-          </div>
-        </div>
-      </aside>
-
-      <aside class="panel hidden" id="vpn-panel" aria-label="WireGuard VPN panel">
-        <div class="panel-header">
-          <h2>Built-in VPN (WireGuard)</h2>
-          <button class="icon-btn tiny" data-close="vpn-panel">✕</button>
-        </div>
-        <div class="panel-row">
-          <span id="vpn-status-text">Disconnected</span>
-          <button class="primary-btn small" id="vpn-toggle-btn">Connect</button>
-        </div>
-        <div class="panel-section">
-          <label class="field-label" for="vpn-profile-select">Saved Profiles</label>
-          <select id="vpn-profile-select" class="select-input full"></select>
-        </div>
-        <div class="panel-section">
-          <label class="field-label" for="vpn-config-input">Import WireGuard .conf</label>
-          <input id="vpn-profile-name" class="text-input" type="text" placeholder="Profile name (e.g. Singapore Fast)" />
-          <textarea id="vpn-config-input" class="textarea-input" rows="5" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.66.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = sg1.example.vpn:51820"></textarea>
-          <button class="secondary-btn full" id="vpn-import-btn">Import Profile</button>
-          <p class="hint" id="vpn-feedback"></p>
-        </div>
-      </aside>
-    </main>
-
-    <!-- Thin Status Bar -->
-    <footer class="status-bar">
-      <span id="status-msg">Ready — LeanBrowser v0.1.0</span>
-      <span id="runtime-mode">Tauri/Rust Core</span>
-    </footer>
+      <!-- Lean Status Bar -->
+      <footer class="status-bar">
+        <span id="status-msg">Ready — LeanBrowser v0.2.0</span>
+        <span id="runtime-mode">Tauri + Rust Core</span>
+      </footer>
+    </div>
   </div>
 
   <script src="app.js"></script>
