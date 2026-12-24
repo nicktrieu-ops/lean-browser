@@ -45,13 +45,20 @@ fn toggle_adblock(state: State<AppState>, enabled: bool) -> AdBlockStats {
 }
 
 #[tauri::command]
+fn toggle_cookie_blocker(state: State<AppState>, enabled: bool) -> AdBlockStats {
+    let mut core = state.0.lock().unwrap();
+    core.adblock.set_block_cookies(enabled);
+    core.adblock.stats()
+}
+
+#[tauri::command]
 fn get_adblock_stats(state: State<AppState>) -> AdBlockStats {
     let core = state.0.lock().unwrap();
     core.adblock.stats()
 }
 
 #[tauri::command]
-fn get_cosmetic_css(state: State<AppState>) -> &'static str {
+fn get_cosmetic_css(state: State<AppState>) -> String {
     let core = state.0.lock().unwrap();
     core.adblock.cosmetic_css()
 }
@@ -158,6 +165,7 @@ pub fn run() {
             resolve_url,
             check_adblock,
             toggle_adblock,
+            toggle_cookie_blocker,
             get_adblock_stats,
             get_cosmetic_css,
             detect_media,

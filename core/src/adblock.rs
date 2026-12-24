@@ -52,9 +52,30 @@ const DEFAULT_PATH_TOKENS: &[&str] = &[
     "/prebid.js",
 ];
 
+/// Common cookie consent (CMP) domains blocked to eliminate "Accept all cookies" popups.
+const DEFAULT_COOKIE_CMP_DOMAINS: &[&str] = &[
+    "cookielaw.org",
+    "onetrust.com",
+    "cookiebot.com",
+    "didomi.io",
+    "trustarc.com",
+    "consensu.org",
+    "cookieyes.com",
+    "osano.com",
+    "usercentrics.eu",
+    "privacy-mgmt.com",
+    "sp-prod.net",
+    "termly.io",
+    "iubenda.com",
+    "cookie-script.com",
+    "cookieinformation.com",
+    "complianz.io",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdBlockStats {
     pub enabled: bool,
+    pub block_cookies: bool,
     pub total_blocked: u64,
     pub rule_count: usize,
     pub allowlist_count: usize,
@@ -64,7 +85,9 @@ pub struct AdBlockStats {
 #[derive(Debug, Clone)]
 pub struct AdBlocker {
     pub enabled: bool,
+    pub block_cookies: bool,
     blocked_domains: HashSet<String>,
+    cookie_cmp_domains: HashSet<String>,
     allowlist_domains: HashSet<String>,
     path_tokens: Vec<String>,
     total_blocked: u64,
@@ -83,6 +106,10 @@ impl AdBlocker {
             .iter()
             .map(|d| (*d).to_string())
             .collect();
+        let cookie_cmp_domains = DEFAULT_COOKIE_CMP_DOMAINS
+            .iter()
+            .map(|d| (*d).to_string())
+            .collect();
         let path_tokens = DEFAULT_PATH_TOKENS
             .iter()
             .map(|t| (*t).to_string())
@@ -90,7 +117,9 @@ impl AdBlocker {
 
         Self {
             enabled: true,
+            block_cookies: true,
             blocked_domains,
+            cookie_cmp_domains,
             allowlist_domains: HashSet::new(),
             path_tokens,
             total_blocked: 0,
@@ -170,6 +199,10 @@ impl AdBlocker {
         self.enabled = enabled;
     }
 
+    pub fn set_block_cookies(&mut self, enabled: bool) {
+        self.block_cookies = enabled;
+    }
+
     /// Checks whether `request_url` initiated from `page_url` should be blocked.
     /// Increments internal stats when a request is blocked.
     pub fn should_block(&mut self, request_url: &str, page_url: Option<&str>) -> bool {
@@ -195,9 +228,12 @@ impl AdBlocker {
 
         let lower_url = request_url.to_ascii_lowercase();
         let domain_blocked = matches_domain_set(&host, &self.blocked_domains);
-        let token_blocked = !domain_blocked && self.path_tokens.iter().any(|t| lower_url.contains(t));
+        let cookie_blocked =
+            !domain_blocked && self.block_cookies && matches_domain_set(&host, &self.cookie_cmp_domains);
+        let token_blocked =
+            !domain_blocked && !cookie_blocked && self.path_tokens.iter().any(|t| lower_url.contains(t));
 
-        if domain_blocked || token_blocked {
+        if domain_blocked || cookie_blocked || token_blocked {
             self.total_blocked += 1;
             *self.blocked_by_domain.entry(host).or_insert(0) += 1;
             return true;
@@ -206,17 +242,31 @@ impl AdBlocker {
         false
     }
 
-    /// Returns a compact JavaScript snippet to inject into WebViews for cosmetic hiding
-    /// of common ad containers without mutating page logic.
-    pub fn cosmetic_css(&self) -> &'static str {
-        "ins.adsbygoogle, [id^='google_ads_'], .ad-banner, .ad-slot, .adsbygoogle, [data-ad-slot], [aria-label='Advertisement'] { display: none !important; }"
+    /// Returns a compact CSS snippet to inject into native WebViews to hide common ad
+    /// containers and cookie consent overlays (and unlock scroll) without breaking page logic.
+    pub fn cosmetic_css(&self) -> String {
+        let mut css = String::from(
+            "ins.adsbygoogle, [id^='google_ads_'], .ad-banner, .ad-slot, .adsbygoogle, [data-ad-slot], [aria-label='Advertisement'] { display: none !important; }",
+        );
+        if self.block_cookies {
+            css.push_str(
+                " #onetrust-consent-sdk, #onetrust-banner-sdk, #CybotCookiebotDialog, .CybotCookiebotDialogActive, #qc-cmp2-container, .didomi-popup-backdrop, .didomi-popup-container, .cc-window, .cookie-banner, .cookie-consent, [id*='cookie-banner'], [class*='cookie-banner'], [id*='cookie-consent'], [class*='cookie-consent'], [aria-label*='cookie' i][role='dialog'] { display: none !important; } html, body { overflow: auto !important; }",
+            );
+        }
+        css
     }
 
     pub fn stats(&self) -> AdBlockStats {
+        let cookie_rules = if self.block_cookies {
+            self.cookie_cmp_domains.len()
+        } else {
+            0
+        };
         AdBlockStats {
             enabled: self.enabled,
+            block_cookies: self.block_cookies,
             total_blocked: self.total_blocked,
-            rule_count: self.blocked_domains.len() + self.path_tokens.len(),
+            rule_count: self.blocked_domains.len() + cookie_rules + self.path_tokens.len(),
             allowlist_count: self.allowlist_domains.len(),
             blocked_by_domain: self.blocked_by_domain.clone(),
         }
@@ -299,5 +349,17 @@ mod tests {
         let mut blocker = AdBlocker::new();
         blocker.set_enabled(false);
         assert!(!blocker.should_block("https://doubleclick.net/ad.js", None));
+    }
+
+    #[test]
+    fn blocks_cookie_consent_cmps_when_enabled() {
+        let mut blocker = AdBlocker::new();
+        assert!(blocker.should_block("https://cdn.cookielaw.org/scripttemplates/otSDKStub.js", None));
+        assert!(blocker.should_block("https://consent.cookiebot.com/uc.js", None));
+        assert!(blocker.cosmetic_css().contains("onetrust-consent-sdk"));
+
+        blocker.set_block_cookies(false);
+        assert!(!blocker.should_block("https://cdn.cookielaw.org/scripttemplates/otSDKStub.js", None));
+        assert!(!blocker.cosmetic_css().contains("onetrust-consent-sdk"));
     }
 }

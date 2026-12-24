@@ -59,9 +59,12 @@
       }
       case "toggle_adblock":
         local.adblockEnabled = !!args.enabled;
-        return { enabled: local.adblockEnabled, total_blocked: local.blockedCount, rule_count: local.ruleCount };
+        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies !== false, total_blocked: local.blockedCount, rule_count: local.ruleCount + (local.blockCookies !== false ? 16 : 0) };
+      case "toggle_cookie_blocker":
+        local.blockCookies = !!args.enabled;
+        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies, total_blocked: local.blockedCount, rule_count: local.ruleCount + (local.blockCookies ? 16 : 0) };
       case "get_adblock_stats":
-        return { enabled: local.adblockEnabled, total_blocked: local.blockedCount, rule_count: local.ruleCount };
+        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies !== false, total_blocked: local.blockedCount, rule_count: local.ruleCount + (local.blockCookies !== false ? 16 : 0) };
       case "detect_media": {
         const u = (args.url || "").toLowerCase();
         if (/\.(mp4|webm|m3u8|mpd|mp3|m4a)(\?|#|$)/.test(u)) return { url: args.url, label: "Direct Media" };
@@ -682,6 +685,11 @@
   });
   els.settingsThemeToggle.addEventListener("change", (e) => {
     setTheme(e.target.checked ? "light" : "dark");
+  });
+  $("cookie-toggle")?.addEventListener("change", async (e) => {
+    await call("toggle_cookie_blocker", { enabled: e.target.checked });
+    await refreshAdBlockUI();
+    setStatus(e.target.checked ? "Cookie popup blocking enabled" : "Cookie popup blocking paused");
   });
 
   els.omniVpnChip.addEventListener("click", () => togglePanel("vpn-panel"));
