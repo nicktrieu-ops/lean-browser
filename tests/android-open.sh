@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Opens LeanBrowser on the connected Android device and types an address into its address bar.
+# SMOKE_VPN_FILE is a vpn.json to give the app first, which needs `adb root`.
+set -euo pipefail
+url=$1
+app=dev.leanbrowser.app
+adb shell am force-stop $app
+if [ -n "${SMOKE_VPN_FILE:-}" ]; then
+  data=/data/data/$app
+  adb push "$SMOKE_VPN_FILE" $data/vpn.json
+  adb shell "chown \$(stat -c %u:%g $data) $data/vpn.json && restorecon $data/vpn.json"
+fi
+adb shell am start -W -n $app/.MainActivity
+sleep 10
+
+# The page is a web view, which Android's UI tools often see as empty, so this goes by position:
+# the middle of the address bar is 218 x 66 density-independent pixels below the status bar.
+density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
+status_bar=$(adb shell dumpsys window | grep -m1 -oE 'type=statusBars frame=\[0,0\]\[[0-9]+,[0-9]+\]' |
+  sed -E 's/.*,([0-9]+)\]$/\1/' || true)
+x=$((218 * density / 160))
+y=$((66 * density / 160 + ${status_bar:-0}))
+echo "density $density, status bar ${status_bar:-not found}, tapping $x,$y"
+adb shell input tap $x $y
+sleep 3
+adb shell input text "$url"
+adb shell input keyevent KEYCODE_ENTER
+sleep 20
+echo "In front after 20 seconds:"
+adb shell dumpsys window | grep -E 'mCurrentFocus|mInputMethodTarget' || true
+adb logcat -d | grep -iE 'leanbrowser|RustStdout|chromium|FATAL|AndroidRuntime' | tail -40 || true

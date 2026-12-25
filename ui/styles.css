@@ -1,5 +1,6 @@
 :root,
 [data-theme="dark"] {
+  color-scheme: dark; /* Scrollbars, menus and file buttons. */
   --bg: #111113;
   --chrome: #18181b;
   --surface: #1f1f23;
@@ -15,6 +16,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #ffffff;
   --chrome: #f4f4f6;
   --surface: #ffffff;
@@ -55,7 +57,11 @@ svg {
 .app-frame {
   display: flex;
   height: 100vh;
+  height: 100dvh;
   width: 100vw;
+  /* Clear of the notch and the home indicator on iOS; zero elsewhere. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--chrome);
 }
 
 /* Slim Left Rail */
@@ -124,6 +130,7 @@ svg {
   background: var(--green);
 }
 .sb-pip.gray { background: transparent; }
+.sb-pip.amber, .dot.amber { background: #f59e0b; }
 
 /* Browser Column */
 .browser-shell {
@@ -439,13 +446,12 @@ svg {
   height: 100%;
   overflow-y: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 32px 24px 64px;
 }
 .ntp-inner {
   width: 100%;
   max-width: 580px;
+  margin: auto; /* Centers, but still scrolls from the top when the window is short. */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -651,6 +657,8 @@ svg {
 }
 .big-num { display: block; font-size: 20px; font-weight: 600; margin-bottom: 1px; }
 .panel-section { margin-top: 12px; display: flex; flex-direction: column; gap: 7px; }
+#vpn-remove-btn[hidden] { display: none; }
+#vpn-login:not([hidden]) { display: flex; flex-direction: column; gap: 7px; }
 .field-label { color: var(--muted); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 
 .vpn-hero {
@@ -693,9 +701,22 @@ svg {
 .primary-btn.small, .secondary-btn.small { padding: 5px 10px; }
 .secondary-btn { background: var(--hover); color: var(--text); border: 1px solid var(--border); }
 .secondary-btn:hover { background: var(--active); }
+.primary-btn { white-space: nowrap; flex-shrink: 0; }
+/* The system's own drop-down ignores the colors on Linux, which left white text on white. */
+select.select-input {
+  appearance: none;
+  padding-right: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 14px;
+}
+.secondary-btn:disabled { opacity: 0.5; cursor: default; }
 .full { width: 100%; }
 
 .hint { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.hint:empty { display: none; }
+.view-error { max-width: 420px; margin: 20vh auto 0; padding: 0 20px; text-align: center; color: var(--muted); }
 .list-stack { display: flex; flex-direction: column; gap: 5px; }
 .list-item, .download-item {
   background: var(--bg);
@@ -796,6 +817,54 @@ kbd {
 
 .hidden { display: none !important; }
 
+/* Phones: the left rail becomes a bottom bar, and controls grow to finger size. */
 @media (max-width: 640px) {
   .speed-dial { grid-template-columns: repeat(3, 1fr); }
+
+  .app-frame { flex-direction: column-reverse; }
+  .browser-shell { min-height: 0; }
+  .sidebar, .sidebar.collapsed {
+    width: 100%;
+    height: 48px;
+    padding: 0 6px;
+    flex-direction: row;
+    border-right: none;
+    border-top: 1px solid var(--border);
+  }
+  .sidebar-top, .sidebar-bottom { display: contents; }
+  .sidebar .brand-sb, .sb-divider, #sb-theme { display: none; }
+  .sb-btn { width: 40px; height: 40px; }
+  .sb-btn svg { width: 19px; height: 19px; }
+
+  .ws-chip, .kbd-btn, .omni-vpn, #reader-btn, #download-btn, .status-bar { display: none; }
+  .tab-bar { height: 42px; }
+  .tabs-scroll { max-width: none; flex: 1; }
+  .tab-bar-spacer { display: none; }
+  .tab { height: 36px; }
+  .tab-close { width: 28px; height: 28px; font-size: 12px; }
+  .tab-add { width: 34px !important; height: 34px !important; margin-bottom: 0; }
+  .avatar-btn { display: none; }
+
+  .toolbar { height: 50px; gap: 4px; padding: 0 6px; }
+  .toolbar .icon-btn { width: 36px; height: 36px; }
+  .omnibox { height: 38px; min-width: 0; }
+  .omnibox input { min-width: 0; }
+  .omni-icon { width: 30px; height: 30px; }
+  .shields-pill { height: 28px; }
+  .bookmarks-bar { height: 36px; }
+  .bm-item { padding: 7px 10px; }
+  .bm-hide { width: 30px; height: 30px; }
+
+  /* iOS zooms the whole UI when a focused field is smaller than 16px. */
+  .omnibox input, .ntp-search input, .palette input,
+  .text-input, .select-input, .textarea-input { font-size: 16px; }
+
+  .panel { left: 8px; width: auto; }
+  .panel-header .icon-btn { width: 36px; height: 36px; }
+}
+
+/* Phones held sideways: spend the little height there is on the page. */
+@media (max-height: 480px) {
+  .bookmarks-bar, .status-bar { display: none; }
+  .sidebar { overflow-y: auto; scrollbar-width: none; justify-content: flex-start; }
 }

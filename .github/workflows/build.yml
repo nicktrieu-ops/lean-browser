@@ -1,0 +1,342 @@
+name: Build all platforms
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  TAURI_CLI: tauri-cli@2.13.1
+
+jobs:
+  core:
+    name: Core tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tests/wgserver/go.mod
+          cache-dependency-path: tests/wgserver/go.sum
+      - run: go build -C tests/wgserver -o "$RUNNER_TEMP/wgserver"
+      - run: sudo apt-get update && sudo apt-get install -y openvpn
+      - run: cargo test --locked --workspace
+        env:
+          WGSERVER: ${{ runner.temp }}/wgserver
+          OVPNSERVER: ${{ github.workspace }}/tests/ovpnserver.mjs
+
+  desktop:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macos-latest often waits so long for a machine that the job times out, so both Mac
+          # builds use the Intel runner. It cannot run the Apple Silicon app; ci.yml launches that one.
+          - { name: macOS Apple Silicon, os: macos-15-intel, target: aarch64-apple-darwin }
+          - { name: macOS Intel, os: macos-15-intel, target: x86_64-apple-darwin, smoke: true }
+          - { name: Windows x64, os: windows-latest, target: x86_64-pc-windows-msvc, smoke: true }
+          - { name: Windows ARM, os: windows-11-arm, target: aarch64-pc-windows-msvc, smoke: true }
+          - { name: Linux x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, smoke: true }
+          - { name: Linux ARM, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, smoke: true }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      OUT: src-tauri/target/${{ matrix.target }}/release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ env.TAURI_CLI }}
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tests/wgserver/go.mod
+          cache-dependency-path: tests/wgserver/go.sum
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb imagemagick
+
+      - name: Build
+        run: cargo tauri build --ci --target ${{ matrix.target }} -- --locked
+
+      - name: Verify macOS ad-hoc signature
+        if: runner.os == 'macOS'
+        run: codesign --verify --deep --strict --verbose=2 "$OUT/bundle/macos/LeanBrowser.app"
+
+      - name: Open a web page in the app
+        if: matrix.smoke
+        env:
+          SMOKE_SCREENSHOT: ${{ runner.os == 'Linux' && 'import -window root screenshot.png' || runner.os == 'macOS' && 'screencapture -x screenshot.png' || '' }}
+        run: |
+          case "$RUNNER_OS" in
+            Linux) xvfb-run -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}" ;;
+            macOS) node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
+            Windows) node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
+          esac
+
+      - name: Update the VPN server list
+        if: matrix.smoke
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) data="$HOME/.local/share"; app=(xvfb-run "$OUT/lean-browser") ;;
+            macOS) data="$HOME/Library/Application Support"; app=("$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser") ;;
+            Windows) data="$APPDATA"; app=("$OUT/lean-browser.exe") ;;
+          esac
+          list="$data/dev.leanbrowser.app/vpn-servers.tsv"
+          rm -f "$list"
+          "${app[@]}" &
+          for _ in {1..40}; do [ -s "$list" ] && break; sleep 1; done
+          kill $! || true
+          wc -l "$list"
+
+      # Homebrew would have to build openvpn on an Intel Mac, and on Windows it needs a driver. So
+      # these two check that pages go through the tunnel with WireGuard, which is otherwise off.
+      - name: Open a web page through the VPN (WireGuard)
+        if: matrix.smoke && runner.os != 'Linux'
+        env:
+          LEANBROWSER_WIREGUARD: 1
+          SMOKE_SCREENSHOT: ${{ runner.os == 'macOS' && 'screencapture -x screenshot-vpn.png' || '' }}
+        run: |
+          export SMOKE_VPN="$RUNNER_TEMP/wgserver.exe"
+          go build -C tests/wgserver -o "$SMOKE_VPN"
+          case "$RUNNER_OS" in
+            macOS)
+              export SMOKE_VPN_FILE="$HOME/Library/Application Support/dev.leanbrowser.app/vpn.json"
+              node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
+            Windows)
+              export SMOKE_VPN_FILE="$APPDATA/dev.leanbrowser.app/vpn.json"
+              node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
+          esac
+
+      - name: Open a web page through the VPN
+        if: matrix.smoke && runner.os == 'Linux'
+        env:
+          SMOKE_VPN: tests/ovpnserver.mjs
+          SMOKE_SCREENSHOT: import -window root screenshot-vpn.png
+        run: |
+          sudo apt-get install -y openvpn
+          export SMOKE_VPN_FILE="$HOME/.local/share/dev.leanbrowser.app/vpn.json"
+          xvfb-run -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}"
+
+      - name: Collect installers
+        run: |
+          mkdir dist
+          find "$OUT/bundle" -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
+            -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} dist/ \;
+          if [ "$RUNNER_OS" = macOS ]; then
+            arch=${{ matrix.target == 'aarch64-apple-darwin' && 'aarch64' || 'x64' }}
+            tar -czf "dist/LeanBrowser_$arch.app.tar.gz" -C "$OUT/bundle/macos" LeanBrowser.app
+          fi
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.smoke
+        with:
+          name: screenshot-${{ matrix.target }}
+          path: screenshot*.png
+          if-no-files-found: ignore
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ env.TAURI_CLI }}
+
+      - name: Build
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo tauri android init --ci
+          cargo tauri icon src-tauri/icons/icon.png
+          cargo tauri android build --ci --apk --target aarch64 armv7 x86_64
+
+      # Android only installs an update signed with the same key as the installed app. Without the
+      # secrets every build gets a throwaway key: it installs, but not over an older build.
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          keystore="$RUNNER_TEMP/release.jks"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            base64 -d <<<"$KEYSTORE_BASE64" > "$keystore"
+          else
+            export KEYSTORE_PASSWORD=throwaway
+            keytool -genkeypair -keystore "$keystore" -storepass "$KEYSTORE_PASSWORD" -alias leanbrowser \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=LeanBrowser"
+          fi
+          mkdir dist
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/zipalign" -P 16 -f 4 src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD \
+            --out "dist/LeanBrowser_${version}_android.apk" aligned.apk
+          rm "$keystore" dist/*.idsig 2>/dev/null || true
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-android
+          path: dist/*.apk
+
+      - run: sudo apt-get update && sudo apt-get install -y openvpn
+      - name: Let the emulator use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Open a web page in the app
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          SMOKE_HOST: 10.0.2.2 # This machine, seen from the emulator.
+          SMOKE_SCREENSHOT: adb exec-out screencap -p > screenshot.png
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          script: |
+            adb install dist/*.apk
+            node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot.png; adb logcat -d > logcat.txt; exit 1; }
+            adb root && adb wait-for-device
+            SMOKE_VPN=tests/ovpnserver.mjs SMOKE_VPN_FILE="$RUNNER_TEMP/vpn.json" SMOKE_SCREENSHOT="adb exec-out screencap -p > screenshot-vpn.png" node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot-vpn.png; adb logcat -d > logcat.txt; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshot-android
+          path: |
+            screenshot*.png
+            logcat.txt
+          if-no-files-found: ignore
+
+  ios:
+    name: iOS
+    runs-on: macos-15-intel # Like the Mac builds. The simulator then runs an Intel build.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,x86_64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ env.TAURI_CLI }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tests/wgserver/go.mod
+          cache-dependency-path: tests/wgserver/go.sum
+
+      # Homebrew has no ready-made packages for Intel Macs any more, and building what Tauri asks for
+      # takes 20 minutes. So this fetches XcodeGen itself, and stands in for a tool that is only used
+      # with an iPhone on a cable. The last one works around Tauri, which on Intel Macs passes a
+      # simulator name that Xcode takes for a real iPhone.
+      - name: Prepare the iOS tools
+        env:
+          XCODEGEN: https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+        run: |
+          curl -fsSL "$XCODEGEN" -o "$RUNNER_TEMP/xcodegen.zip"
+          shasum -a 256 -c <<<"$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          tools="$RUNNER_TEMP/tools"
+          mkdir "$tools"
+          printf '#!/bin/sh\nexit 1\n' > "$tools/idevicesyslog"
+          cat > "$tools/xcodebuild" <<'EOF'
+          #!/bin/bash
+          args=()
+          for arg; do
+            case "$arg" in "platform=iOS Simulator,name="*) arg="generic/platform=iOS Simulator" ;; esac
+            args+=("$arg")
+          done
+          exec /usr/bin/xcodebuild "${args[@]}"
+          EOF
+          chmod +x "$tools"/*
+          echo "$tools" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Create the Xcode project
+        run: |
+          cargo tauri ios init --ci
+          cargo tauri icon src-tauri/icons/icon.png
+
+      - name: Build for the simulator
+        run: |
+          cargo tauri ios build --ci --no-sign --target x86_64
+          mv src-tauri/gen/apple/build/x86_64/LeanBrowser.app "$RUNNER_TEMP/"
+
+      - name: Open a web page in the app
+        env:
+          SMOKE_TIMEOUT: 300 # The simulator can take minutes to start an app.
+          SMOKE_SCREENSHOT: xcrun simctl io booted screenshot screenshot.png
+        run: |
+          device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][-1].udid')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$RUNNER_TEMP/LeanBrowser.app"
+          SIMCTL_CHILD_LEANBROWSER_URL=http://127.0.0.1:8765/ node tests/smoke.mjs \
+            xcrun simctl launch "$device" dev.leanbrowser.app || {
+            xcrun simctl io booted screenshot screenshot.png; exit 1; }
+          xcrun simctl terminate "$device" dev.leanbrowser.app
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+
+      - name: Open a web page through the VPN (WireGuard, as on the Intel Mac)
+        env:
+          SMOKE_TIMEOUT: 300
+          SMOKE_SCREENSHOT: xcrun simctl io booted screenshot screenshot-vpn.png
+        run: |
+          export SMOKE_VPN="$RUNNER_TEMP/wgserver"
+          go build -C tests/wgserver -o "$SMOKE_VPN"
+          data=$(xcrun simctl get_app_container "$DEVICE" dev.leanbrowser.app data)
+          export SMOKE_VPN_FILE="$data/Library/Application Support/dev.leanbrowser.app/vpn.json"
+          SIMCTL_CHILD_LEANBROWSER_WIREGUARD=1 SIMCTL_CHILD_LEANBROWSER_URL=http://lean.vpn/ node tests/smoke.mjs \
+            xcrun simctl launch "$DEVICE" dev.leanbrowser.app || {
+            xcrun simctl io booted screenshot screenshot-vpn.png; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshot-ios
+          path: screenshot*.png
+          if-no-files-found: ignore
+
+      # Unsigned: it has to be signed with an Apple account before an iPhone accepts it.
+      - name: Build for iPhone and iPad
+        run: |
+          cargo tauri ios build --ci --no-sign --target aarch64
+          mkdir dist
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          cp "$(find src-tauri/gen/apple/build -name '*.ipa' | head -1)" "dist/LeanBrowser_${version}_ios_unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-ios
+          path: dist/*.ipa

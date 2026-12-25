@@ -1,16 +1,63 @@
 # LeanBrowser
 
-A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + **Tauri v2 desktop shell** (~10–25 MB binary without heavy Chromium bloat).
+A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + **Tauri v2 shell** (~10–25 MB binary without heavy Chromium bloat).
 
 ## What’s included
 
-- **`core/` (`lean-browser-core`)** — Pure, portable Rust core ready to be reused on Desktop (Tauri) and future Mobile apps (iOS/Android via UniFFI):
+- **`core/` (`lean-browser-core`)** — Pure, portable Rust core ready to be reused on every platform:
   - `adblock.rs`: Fast EasyList / ABP / hosts-file domain & URL-token ad/tracker blocker with allowlists, stats, and cosmetic CSS rules.
   - `downloader.rs`: Media URL sniffer (`.mp4`, `.m3u8`, `.mpd`, YouTube, Vimeo, TikTok, etc.) + download queue + fast multi-fragment `yt-dlp` command builder (`--concurrent-fragments 8`).
-  - `vpn.rs`: WireGuard `.conf` parser, validator, profile manager, and tunnel state machine (BYO config: Mullvad, Proton, Cloudflare WARP, or self-hosted).
+  - `vpn.rs`, `openvpn.rs`: WireGuard `.conf` and OpenVPN `.ovpn` parsers, and the profile manager.
+  - `servers.rs`: The list of free VPN servers in `servers/`, and its updates.
   - `store.rs`: Lightweight JSON-backed bookmarks, capped history (500 entries), settings, and omni-bar URL/search resolver.
-- **`src-tauri/`** — Thin Tauri v2 desktop shell exposing IPC commands for the UI.
-- **`ui/`** — Zero-framework HTML/CSS/JS chrome (~15 KB) with tabs, omni-bar, Shield popover, Video Downloader drawer, WireGuard VPN panel, and keyboard shortcuts (`Ctrl/Cmd+T`, `L`, `W`).
+- **`tunnel/`** — WireGuard and OpenVPN tunnel that runs inside the app, without admin rights (`boringtun`, an OpenVPN client on `rustls`, and `smoltcp`). See [VPN](#vpn).
+- **`src-tauri/`** — Thin Tauri v2 shell for desktop and mobile, exposing IPC commands for the UI.
+- **`browser-view/`** — The native web page view for Android (`WebView`, Kotlin) and iOS (`WKWebView`, Swift), where Tauri has no child webviews.
+- **`ui/`** — Zero-framework HTML/CSS/JS chrome (~15 KB) with tabs, omni-bar, Shield popover, Video Downloader drawer, VPN panel, and keyboard shortcuts (`Ctrl/Cmd+T`, `L`, `W`).
+
+## Platforms
+
+| Platform | Installer | Checked in CI |
+| --- | --- | --- |
+| Windows x64, ARM | `.exe`, `.msi` | Opens a web page, also through the VPN |
+| macOS Intel | `.dmg` | Opens a web page, also through the VPN |
+| macOS Apple Silicon | `.dmg` | Opens a web page, also through the VPN |
+| Linux x64, ARM | `.AppImage`, `.deb`, `.rpm` | Opens a web page, also through the VPN |
+| Android 7+ | `.apk` | Opens a web page in the emulator, also through the VPN |
+| iOS, iPadOS 14+ | unsigned `.ipa` | Opens a web page in the simulator, also through the VPN |
+
+- **iPhone and iPad:** Apple only lets signed apps run on a device, which needs an Apple Developer account.
+- **Android updates:** add the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` so every
+  release is signed with the same key. Without them a new version only installs after removing the old one.
+- **Video downloads** use `yt-dlp`, so they only work on desktop.
+
+## VPN
+The VPN uses OpenVPN. Open the VPN panel and press Connect: "Best available server" takes the first free server that
+answers, or choose a country and server yourself. To use your own provider or server, add its `.ovpn` file. If that names
+other files, such as `ca.crt`, choose them together with it.
+
+- **Free servers.** They come from [VPN Gate](https://www.vpngate.net), a project of the University of Tsukuba, as
+  collected by [9xN/auto-ovpn](https://github.com/9xN/auto-ovpn). Volunteers run them. Whoever runs one can see which
+  sites you visit, and may keep records. Their files also accept any server with a certificate from Let's Encrypt, so
+  someone in control of your network could pose as one. Sites that use https stay encrypted either way.
+- **Updates.** The app gets the current list from GitHub by itself once a week, through the VPN if that is on. It only
+  takes addresses from it, no other settings. `node tests/update-servers.mjs` refreshes the list that ships with the app.
+- It covers the pages and video downloads in LeanBrowser, not other apps. "Open in system browser" goes outside it.
+- Name lookups go through the tunnel too, to the DNS server from the file or the VPN server, or 1.1.1.1 if there
+  is none.
+- While the VPN is on and the server cannot be reached, pages do not load. They only load directly again once you turn
+  the VPN off. If it was on when the app closed, it is on at the next launch.
+- WebRTC (video calls in a page) is switched off while the VPN is on, because it goes around proxies.
+- It needs macOS 14 or iOS 17, or later. On Android it needs an up-to-date Android System WebView.
+- On Windows and Linux, pages opened with the VPN on keep their own cookies, so you sign in to sites separately.
+- Your files, including their private keys, usernames and passwords, are kept in `vpn.json` in the app's data folder, readable only by your user
+  account on macOS and Linux.
+- If the server only routes some addresses, such as those of an office, the others do not load while the VPN is on.
+- WireGuard is put aside for now. Its code and tests are still here, and starting the app with `LEANBROWSER_WIREGUARD=1`
+  brings it back. WireGuard files from an earlier version are kept, but not shown.
+- It works over UDP and TCP, with AES-GCM, ChaCha20-Poly1305 or AES-CBC, `tls-auth`, `tls-crypt` and
+  `tls-crypt-v2`. Not supported: one-time codes and other extra sign-in steps, `tap` devices, static keys, `fragment`,
+  proxies, keys locked with a password, Blowfish (`BF-CBC`), compressed data, and servers older than TLS 1.2.
 
 ## Quick start
 
@@ -36,7 +83,28 @@ Build release binary:
 cd src-tauri && cargo tauri build
 ```
 
+### 3. Run on a phone
+Follow the [Tauri mobile prerequisites](https://v2.tauri.app/start/prerequisites/#configure-for-mobile-targets), then:
+```bash
+cargo tauri android init && cargo tauri android dev
+cargo tauri ios init && cargo tauri ios dev          # on a Mac
+```
+
+### Test a build
+```bash
+node tests/smoke.mjs src-tauri/target/release/lean-browser "{url}"
+```
+
+The tunnel is tested against a separate WireGuard server, `tests/wgserver`, which needs Go:
+```bash
+go build -C tests/wgserver -o /tmp/wgserver
+WGSERVER=/tmp/wgserver cargo test -p lean-browser-tunnel
+```
+
+With `openvpn` installed, on Linux or macOS, it also runs against the real OpenVPN server (needs admin rights):
+```bash
+OVPNSERVER=$PWD/tests/ovpnserver.mjs WGSERVER=/tmp/wgserver cargo test -p lean-browser-tunnel
+```
+
 ## Roadmap
-- **Mobile (iOS & Android):** Wrap `lean-browser-core` with UniFFI into thin SwiftUI (`WKWebView` + `NetworkExtension`) and Kotlin (`WebView`/GeckoView + `VpnService`) shells.
 - **Native network interception:** Hook `adblock.rs` directly into platform WebView request interceptors (`WKContentRuleList` on iOS/macOS, `shouldInterceptRequest` on Android).
-- **Live WireGuard tunnel daemon:** Connect `vpn.rs` profiles to `wg-quick` / `boringtun`.

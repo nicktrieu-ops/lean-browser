@@ -1,0 +1,45 @@
+[package]
+name = "lean-browser-tunnel"
+version = "0.1.0"
+edition = "2021"
+description = "WireGuard and OpenVPN tunnel for the pages in LeanBrowser, without admin rights or a system VPN."
+
+[dependencies]
+aes = "0.8"
+base64 = "0.22"
+boringtun = { version = "0.7", default-features = false }
+cbc = { version = "0.1", features = ["alloc"] }
+ctr = "0.9"
+hmac = "0.12"
+lean-browser-core = { path = "../core" }
+md-5 = "0.10"
+rand = "0.9"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha1 = "0.10"
+socket2 = "0.6"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
+
+[dependencies.smoltcp]
+version = "0.14"
+default-features = false
+features = [
+  "std",
+  "medium-ip",
+  "proto-ipv4",
+  "proto-ipv4-fragmentation",
+  "proto-ipv6",
+  "socket-dns",
+  "socket-tcp",
+  "socket-tcp-cubic",
+  # The default of 4 gaps makes busy connections crawl once packets get lost.
+  "assembler-max-segment-count-32",
+  "dns-max-result-count-4",
+  "dns-max-server-count-4",
+  "iface-max-addr-count-8",
+]
+
+[dev-dependencies]
+base64 = "0.22"
+tokio = { version = "1", features = ["process", "rt-multi-thread"] }

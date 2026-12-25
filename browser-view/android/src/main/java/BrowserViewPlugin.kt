@@ -1,0 +1,307 @@
+package dev.leanbrowser.browserview
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.Plugin
+import java.util.concurrent.Executor
+import kotlin.math.roundToInt
+
+@InvokeArg
+class NavigateArgs {
+    lateinit var url: String
+    var script: String = ""
+    var x: Double = 0.0
+    var y: Double = 0.0
+    var width: Double = 0.0
+    var height: Double = 0.0
+}
+
+@InvokeArg
+class SetBoundsArgs {
+    var visible: Boolean = false
+    var x: Double = 0.0
+    var y: Double = 0.0
+    var width: Double = 0.0
+    var height: Double = 0.0
+}
+
+@InvokeArg
+class SetProxyArgs {
+    var port: Int = 0
+}
+
+/** WebRTC finds its own way to other computers, past any proxy, and shows them the real address. */
+private const val BLOCK_WEBRTC = """
+for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"]) {
+  if (name in window) Object.defineProperty(window, name, { value: undefined });
+}"""
+
+@TauriPlugin
+class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
+    private val content: FrameLayout
+        get() = activity.findViewById(android.R.id.content)
+
+    private var page: WebView? = null
+    private var script = ""
+    private var usesProxy = false
+
+    private val fullscreenClient = FullscreenClient()
+
+    /** The back button leaves fullscreen, then goes back in the page, then leaves the app. */
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (fullscreenClient.isShowing) fullscreenClient.onHideCustomView() else page?.goBack()
+        }
+    }
+
+    override fun load(webView: WebView) {
+        activity.runOnUiThread { keepClearOfSystemBars() }
+    }
+
+    /** Keeps the UI and the page out from under the status bar, navigation bar and keyboard. */
+    private fun keepClearOfSystemBars() {
+        val chrome = Color.rgb(0x18, 0x18, 0x1b)
+        activity.window.decorView.setBackgroundColor(chrome)
+        content.setBackgroundColor(chrome)
+        WindowCompat.setDecorFitsSystemWindows(activity.window, false)
+        WindowCompat.getInsetsController(activity.window, content).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(content)
+    }
+
+    @Command
+    fun navigate(invoke: Invoke) {
+        val args = invoke.parseArgs(NavigateArgs::class.java)
+        activity.runOnUiThread {
+            script = args.script
+            val view = page ?: createPage().also { page = it }
+            place(view, args.x, args.y, args.width, args.height)
+            setVisible(true)
+            // A new view has no size until Android lays it out, and the page would start at 0 x 0.
+            if (view.width > 0) view.loadUrl(args.url) else view.doOnLayout { view.loadUrl(args.url) }
+            invoke.resolve()
+        }
+    }
+
+    @Command
+    fun setBounds(invoke: Invoke) {
+        val args = invoke.parseArgs(SetBoundsArgs::class.java)
+        activity.runOnUiThread {
+            page?.let {
+                if (args.visible) place(it, args.x, args.y, args.width, args.height)
+                setVisible(args.visible)
+            }
+            invoke.resolve()
+        }
+    }
+
+    /** The proxy applies to all web views of the app. The UI loads nothing from the network. */
+    @Command
+    fun setProxy(invoke: Invoke) {
+        val port = invoke.parseArgs(SetProxyArgs::class.java).port
+        activity.runOnUiThread {
+            val supported = WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            if (!supported) {
+                if (port == 0) invoke.resolve()
+                else invoke.reject("The VPN needs a newer Android System WebView. Update it in the Play Store.")
+                return@runOnUiThread
+            }
+            closePage()
+            usesProxy = port != 0
+            val executor = Executor { it.run() }
+            val done = Runnable { invoke.resolve() }
+            if (usesProxy) {
+                val config = ProxyConfig.Builder().addProxyRule("socks5://127.0.0.1:$port").build()
+                ProxyController.getInstance().setProxyOverride(config, executor, done)
+            } else {
+                ProxyController.getInstance().clearProxyOverride(executor, done)
+            }
+        }
+    }
+
+    @Command
+    fun hide(invoke: Invoke) = onPage(invoke) { setVisible(false) }
+
+    @Command
+    fun back(invoke: Invoke) = onPage(invoke) { it.goBack() }
+
+    @Command
+    fun forward(invoke: Invoke) = onPage(invoke) { it.goForward() }
+
+    @Command
+    fun reload(invoke: Invoke) = onPage(invoke) { it.reload() }
+
+    override fun onPause(activity: AppCompatActivity) {
+        page?.onPause()
+    }
+
+    override fun onResume(activity: AppCompatActivity) {
+        page?.onResume()
+    }
+
+    override fun onDestroy(activity: AppCompatActivity) {
+        closePage()
+    }
+
+    private fun closePage() {
+        if (fullscreenClient.isShowing) fullscreenClient.onHideCustomView()
+        page?.let {
+            (it.parent as? ViewGroup)?.removeView(it)
+            it.destroy()
+        }
+        page = null
+        backCallback.remove()
+    }
+
+    private fun onPage(invoke: Invoke, action: (WebView) -> Unit) {
+        activity.runOnUiThread {
+            page?.let(action)
+            invoke.resolve()
+        }
+    }
+
+    private fun setVisible(visible: Boolean) {
+        page?.visibility = if (visible) View.VISIBLE else View.GONE
+        updateBackCallback()
+    }
+
+    private fun updateBackCallback() {
+        backCallback.isEnabled = fullscreenClient.isShowing ||
+            page?.let { it.visibility == View.VISIBLE && it.canGoBack() } == true
+    }
+
+    /** Bounds arrive in CSS pixels, which are density-independent pixels on Android. */
+    private fun place(view: WebView, x: Double, y: Double, width: Double, height: Double) {
+        val density = activity.resources.displayMetrics.density
+        fun px(value: Double) = (value * density).roundToInt()
+        view.layoutParams = FrameLayout.LayoutParams(px(width), px(height)).apply {
+            leftMargin = px(x)
+            topMargin = px(y)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createPage(): WebView {
+        val view = WebView(activity)
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        if (usesProxy) WebViewCompat.addDocumentStartJavaScript(view, BLOCK_WEBRTC, setOf("*"))
+        view.webViewClient = PageClient()
+        view.webChromeClient = fullscreenClient
+        content.addView(view)
+        // The callback added last is asked first, so this has to come after the UI's own.
+        (activity as? AppCompatActivity)?.let {
+            it.onBackPressedDispatcher.addCallback(it, backCallback)
+        }
+        return view
+    }
+
+    private inner class PageClient : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            when (request.url.scheme?.lowercase()) {
+                "http", "https", "about", "data", "blob" -> return false
+                "mailto", "tel", "sms", "geo" -> if (request.hasGesture()) {
+                    try {
+                        activity.startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                    } catch (_: ActivityNotFoundException) {
+                        // No app for this kind of link.
+                    }
+                }
+            }
+            return true
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = inject(view)
+
+        override fun onPageFinished(view: WebView, url: String) = inject(view)
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
+            updateBackCallback()
+
+        private fun inject(view: WebView) {
+            if (script.isNotEmpty()) view.evaluateJavascript(script, null)
+        }
+    }
+
+    /** Lets videos go fullscreen, which a plain WebView does not do. */
+    private inner class FullscreenClient : WebChromeClient() {
+        private var fullscreen: View? = null
+        private var callback: CustomViewCallback? = null
+
+        val isShowing: Boolean
+            get() = fullscreen != null
+
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            if (fullscreen != null) {
+                callback.onCustomViewHidden()
+                return
+            }
+            fullscreen = view
+            this.callback = callback
+            view.setBackgroundColor(Color.BLACK)
+            content.addView(
+                view,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            updateBackCallback()
+        }
+
+        override fun onHideCustomView() {
+            fullscreen?.let { content.removeView(it) }
+            fullscreen = null
+            callback?.onCustomViewHidden()
+            callback = null
+            updateBackCallback()
+        }
+    }
+}

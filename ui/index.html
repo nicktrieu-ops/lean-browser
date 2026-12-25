@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>LeanBrowser</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2318181b'/%3E%3Ctext x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-family='system-ui,sans-serif' font-size='36' font-weight='700' fill='%23ffffff'%3EL%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
@@ -40,7 +40,7 @@
           <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/></svg>
           <span class="sb-pip hidden" id="sb-media-pip"></span>
         </button>
-        <button class="sb-btn" id="sb-vpn" title="WireGuard VPN" aria-label="VPN">
+        <button class="sb-btn" id="sb-vpn" title="VPN" aria-label="VPN">
           <svg viewBox="0 0 24 24"><path d="M12 3 4.5 6.3v5.4c0 4.6 3.2 8.8 7.5 9.8 4.3-1 7.5-5.2 7.5-9.8V6.3L12 3z"/></svg>
           <span class="sb-pip gray" id="sb-vpn-pip"></span>
         </button>
@@ -82,7 +82,7 @@
         </div>
 
         <form class="omnibox" id="omnibox-form" autocomplete="off">
-          <button type="button" class="omni-vpn" id="omni-vpn-chip" title="WireGuard VPN">
+          <button type="button" class="omni-vpn" id="omni-vpn-chip" title="VPN">
             <span class="dot gray" id="vpn-dot"></span>
             <span id="vpn-label">VPN</span>
           </button>
@@ -93,7 +93,7 @@
 
           <input
             id="url-input"
-            type="text"
+            type="text" autocapitalize="off" autocorrect="off" enterkeyhint="go"
             placeholder="Search or enter website"
             aria-label="Address bar"
             spellcheck="false"
@@ -135,6 +135,7 @@
 
       <!-- Main Viewport -->
       <main class="viewport" id="viewport">
+        <p class="view-error hidden" id="view-error" role="alert"></p>
         <!-- Minimal New Tab Page -->
         <section class="new-tab-page" id="new-tab-page">
           <div class="ntp-inner">
@@ -145,7 +146,7 @@
                 <span class="engine-dot google" id="engine-dot">G</span>
                 <span id="engine-name">Google</span>
               </button>
-              <input id="ntp-search-input" type="text" placeholder="Search Google or enter URL" />
+              <input id="ntp-search-input" type="text" autocapitalize="off" autocorrect="off" enterkeyhint="go" placeholder="Search Google or enter URL" />
               <button type="submit" class="search-go" aria-label="Search">
                 <svg viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
               </button>
@@ -276,7 +277,7 @@
           </div>
           <div class="panel-section">
             <label class="field-label" for="video-url-input">URL</label>
-            <input id="video-url-input" class="text-input" type="text" placeholder="Paste video or .m3u8 link" />
+            <input id="video-url-input" class="text-input" type="text" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="Paste video or .m3u8 link" />
             <div class="inline-row">
               <select id="video-quality" class="select-input" aria-label="Video quality">
                 <option value="Best">Best</option>
@@ -297,31 +298,41 @@
           </div>
         </aside>
 
-        <!-- WireGuard VPN Panel -->
+        <!-- VPN Panel -->
         <aside class="panel hidden" id="vpn-panel" aria-label="VPN panel">
           <div class="panel-header">
-            <h2>WireGuard VPN</h2>
+            <h2>VPN</h2>
             <button class="icon-btn tiny" data-close="vpn-panel" aria-label="Close">
               <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </div>
           <div class="vpn-hero" id="vpn-hero">
             <div>
-              <div class="row-title" id="vpn-status-text">Disconnected</div>
-              <div class="muted" id="vpn-sub-text">Direct connection</div>
+              <div class="row-title" id="vpn-status-text">Off</div>
+              <div class="muted" id="vpn-sub-text">Sites see your own IP address</div>
             </div>
             <button class="primary-btn small" id="vpn-toggle-btn">Connect</button>
           </div>
+          <p class="hint" id="vpn-feedback" role="status"></p>
           <div class="panel-section">
-            <label class="field-label" for="vpn-profile-select">Profile</label>
+            <label class="field-label" for="vpn-profile-select">Server</label>
             <select id="vpn-profile-select" class="select-input full"></select>
+            <div id="vpn-login" hidden>
+              <label class="field-label" for="vpn-username">Sign-in from your VPN provider</label>
+              <input id="vpn-username" class="text-input" type="text" placeholder="Username" autocomplete="off" autocapitalize="none" spellcheck="false" />
+              <input id="vpn-password" class="text-input" type="password" autocomplete="off" aria-label="Password" />
+              <p class="hint">Some providers use a separate OpenVPN username and password. Look for it in your account.</p>
+            </div>
+            <p class="hint" id="vpn-free-note">Free servers run by volunteers. Whoever runs one can see which sites you visit, and may keep records. The list updates itself every week.</p>
+            <button class="secondary-btn full" id="vpn-remove-btn">Remove this file</button>
+            <p class="hint">Covers the pages and video downloads in LeanBrowser, not your other apps.</p>
           </div>
           <div class="panel-section">
-            <label class="field-label" for="vpn-config-input">Import .conf</label>
-            <input id="vpn-profile-name" class="text-input" type="text" placeholder="Profile name" />
-            <textarea id="vpn-config-input" class="textarea-input" rows="4" placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = 10.66.66.2/32&#10;&#10;[Peer]&#10;PublicKey = ...&#10;Endpoint = host:51820"></textarea>
-            <button class="secondary-btn full" id="vpn-import-btn">Import</button>
-            <p class="hint" id="vpn-feedback"></p>
+            <label class="field-label" for="vpn-config-input">Add your own .ovpn file</label>
+            <input id="vpn-file" class="text-input" type="file" multiple aria-label="Choose the .ovpn file" />
+            <input id="vpn-profile-name" class="text-input" type="text" placeholder="Name" />
+            <textarea id="vpn-config-input" class="textarea-input" rows="4" placeholder="Or paste the text of the file here"></textarea>
+            <button class="secondary-btn full" id="vpn-import-btn">Save</button>
           </div>
         </aside>
 
@@ -397,7 +408,7 @@
 
       <!-- Ultra-thin quiet status bar -->
       <footer class="status-bar">
-        <span id="status-msg">LeanBrowser v0.2.3</span>
+        <span id="status-msg">LeanBrowser v0.3.0</span>
         <span id="runtime-mode">Native</span>
       </footer>
     </div>
