@@ -12,6 +12,7 @@ use tauri_plugin_opener::OpenerExt;
 #[cfg_attr(mobile, path = "page_view_mobile.rs")]
 mod page_view;
 use page_view::Bounds;
+mod ads;
 #[cfg(target_os = "macos")]
 mod macos_proxy;
 mod vpn;
@@ -290,6 +291,13 @@ pub fn run() {
             native_reload,
             open_external,
             startup_url,
+            ads::get_ads,
+            #[cfg(mobile)]
+            ads::load_banner,
+            #[cfg(mobile)]
+            ads::place_banner,
+            #[cfg(mobile)]
+            ads::show_ad_privacy,
             resolve_url,
             check_adblock,
             toggle_adblock,

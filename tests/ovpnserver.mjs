@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 if (process.getuid()) {
-  const child = spawn("sudo", ["-n", process.execPath, ...process.argv.slice(1)], { stdio: ["pipe", "inherit", "inherit"] });
+  const child = spawn("sudo", ["-n", process.execPath, ...process.argv.slice(1)], { stdio: "inherit" });
   child.on("exit", (code) => process.exit(code ?? 1));
   await new Promise(() => {});
 }

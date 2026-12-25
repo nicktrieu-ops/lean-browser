@@ -20,8 +20,10 @@ let package = Package(
     .target(
       name: "tauri-plugin-browser-view",
       dependencies: [
-        .byName(name: "Tauri")
+        .byName(name: "Tauri"),
+        .target(name: "AdBanner"),
       ],
-      path: "Sources")
+      path: "Sources"),
+    .target(name: "AdBanner", path: "AdBanner"),
   ]
 )

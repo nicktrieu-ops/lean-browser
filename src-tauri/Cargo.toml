@@ -1,6 +1,6 @@
 [package]
 name = "lean-browser"
-version = "0.3.0"
+version = "0.2.4"
 edition = "2021"
 description = "Fast, lean, zero-bloat browser powered by Tauri + Rust"
 
@@ -8,6 +8,10 @@ description = "Fast, lean, zero-bloat browser powered by Tauri + Rust"
 # The suffix keeps the library and the app from clashing on Windows.
 name = "lean_browser_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Shows Google's test ads on phones, in place of the real ones.
+test-ads = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
