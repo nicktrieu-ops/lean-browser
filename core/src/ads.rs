@@ -1,4 +1,4 @@
-//! The ad strip: which ads it may show, and whether a license key switches it off for good.
+//! The ad strip: which ads it may show.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,22 +24,6 @@ pub fn parse_ads(json: &str) -> Result<Vec<Ad>, String> {
             (1..=MAX_TEXT).contains(&length) && ad.url.starts_with("https://")
         })
         .collect())
-}
-
-/// Reads Polar's answer to a license key check. `Ok` means that the key was bought to remove ads.
-pub fn check_license(status: u16, body: &str, benefit_id: &str) -> Result<(), String> {
-    match status {
-        200 => {
-            let license: Value = serde_json::from_str(body).unwrap_or_default();
-            if license["status"] == "granted" && license["benefit_id"] == benefit_id {
-                Ok(())
-            } else {
-                Err("That key is for something else.".into())
-            }
-        }
-        404 | 422 => Err("That key is not valid. Copy it again from your receipt email.".into()),
-        _ => Err(format!("The key could not be checked right now (error {status}). Try again later.")),
-    }
 }
 
 #[cfg(test)]
@@ -69,16 +53,5 @@ mod tests {
         let entries: Vec<Value> = serde_json::from_str(json).unwrap();
         assert!(!entries.is_empty());
         assert_eq!(parse_ads(json).unwrap().len(), entries.len());
-    }
-
-    #[test]
-    fn accepts_only_a_granted_key_for_this_product() {
-        let body = r#"{"status":"granted","benefit_id":"ads"}"#;
-        assert!(check_license(200, body, "ads").is_ok());
-        assert!(check_license(200, body, "other").is_err());
-        assert!(check_license(200, r#"{"status":"revoked","benefit_id":"ads"}"#, "ads").is_err());
-        assert!(check_license(200, "<html>", "ads").is_err());
-        assert!(check_license(404, "{}", "ads").is_err());
-        assert!(check_license(500, "", "ads").is_err());
     }
 }

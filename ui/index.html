@@ -373,10 +373,6 @@
               <span class="slider"></span>
             </label>
           </div>
-          <div class="panel-row hidden" id="settings-ads-row">
-            <span id="settings-ads-label">Ads</span>
-            <button class="secondary-btn small" id="settings-ads-btn">Remove for $1.99</button>
-          </div>
           <div class="panel-section">
             <label class="field-label" for="settings-engine-select">Search Engine</label>
             <select id="settings-engine-select" class="select-input full">
@@ -394,36 +390,6 @@
           </div>
         </aside>
 
-        <!-- Remove Ads Panel -->
-        <aside class="panel hidden" id="ads-panel" aria-label="Remove ads panel">
-          <div class="panel-header">
-            <h2>Remove ads</h2>
-            <button class="icon-btn tiny" data-close="ads-panel" aria-label="Close">
-              <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
-            </button>
-          </div>
-          <div id="ads-offer">
-            <p class="hint">Pay $1.99 once and the ads at the bottom are gone for good. No subscription.</p>
-            <div class="panel-section">
-              <button class="primary-btn full" id="ads-buy-btn">Buy for $1.99</button>
-              <p class="hint">Opens the checkout in your usual browser. Your license key arrives by email.</p>
-            </div>
-            <form class="panel-section" id="ads-key-form" autocomplete="off">
-              <label class="field-label" for="ads-key-input">Already bought it? Enter your key</label>
-              <input id="ads-key-input" class="text-input" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="License key" />
-              <button class="secondary-btn full" id="ads-key-btn">Remove ads</button>
-            </form>
-          </div>
-          <div class="hidden" id="ads-done">
-            <p class="hint">Ads are off for good. Thank you!</p>
-            <div class="panel-section">
-              <label class="field-label" for="ads-owned-key">Your key, for your other devices</label>
-              <input id="ads-owned-key" class="text-input" type="text" readonly />
-            </div>
-          </div>
-          <p class="hint" id="ads-feedback" role="status"></p>
-        </aside>
-
         <!-- Command Palette -->
         <div class="palette-backdrop hidden" id="palette-backdrop">
           <div class="palette" role="dialog" aria-label="Quick commands">
@@ -437,7 +403,6 @@
       <aside class="ad-strip hidden" id="ad-strip" aria-label="Advertisement">
         <span class="ad-tag">Ad</span>
         <button class="ad-link" id="ad-link"></button>
-        <button class="ad-remove hidden" id="ad-remove-btn">Remove ads</button>
       </aside>
 
       <!-- Ultra-thin quiet status bar -->

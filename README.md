@@ -46,17 +46,10 @@ Bring a WireGuard `.conf` from a VPN provider or your own server, add it in the 
 
 ## Ads
 One line of text at the bottom of the window, outside the page. It has no pictures, movement or tracking, and it changes
-every 10 minutes. A one-time $1.99 purchase removes it for good.
+every 10 minutes.
 
-- **Change the ads:** edit `ui/ads.json` on `main`. The Pages workflow publishes it, and apps pick it up at their next
-  launch, without a new release. Each entry needs a `text` of up to 90 characters and an `https://` `url`.
-- **Sell the removal:** on [polar.sh](https://polar.sh), create a one-time $1.99 product with a *License Keys* benefit,
-  without an expiry or activation limit. Put its checkout link, the organization ID and the benefit ID at the top of
-  `src-tauri/src/ads.rs`. Until all three are set, the app does not offer the purchase.
-- The key is checked once, when it is entered, and kept in `license.json` in the app's data folder. It works on all of
-  the buyer's devices.
-- The App Store and Google Play have their own rules for selling this inside an app. A store version would need their
-  in-app purchases.
+To change the ads, edit `ui/ads.json` on `main`. The Pages workflow publishes it, and apps pick it up at their next
+launch, without a new release. Each entry needs a `text` of up to 90 characters and an `https://` `url`.
 
 ## Quick start
 

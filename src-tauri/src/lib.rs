@@ -292,7 +292,6 @@ pub fn run() {
             open_external,
             startup_url,
             ads::get_ads,
-            ads::remove_ads,
             resolve_url,
             check_adblock,
             toggle_adblock,
