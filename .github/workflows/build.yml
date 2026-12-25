@@ -88,7 +88,7 @@ jobs:
           SMOKE_SCREENSHOT: ${{ runner.os == 'Linux' && 'import -window root screenshot.png' || runner.os == 'macOS' && 'screencapture -x screenshot.png' || '' }}
         run: |
           case "$RUNNER_OS" in
-            Linux) xvfb-run -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}" ;;
+            Linux) xvfb-run -a -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}" ;;
             macOS) node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
             Windows) node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
           esac
@@ -98,7 +98,7 @@ jobs:
         shell: bash
         run: |
           case "$RUNNER_OS" in
-            Linux) data="$HOME/.local/share"; app=(xvfb-run "$OUT/lean-browser") ;;
+            Linux) data="$HOME/.local/share"; app=(xvfb-run -a "$OUT/lean-browser") ;;
             macOS) data="$HOME/Library/Application Support"; app=("$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser") ;;
             Windows) data="$APPDATA"; app=("$OUT/lean-browser.exe") ;;
           esac
@@ -138,7 +138,7 @@ jobs:
         run: |
           sudo apt-get install -y openvpn
           export SMOKE_VPN_FILE="$HOME/.local/share/dev.leanbrowser.app/vpn.json"
-          xvfb-run -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}"
+          xvfb-run -a -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}"
 
       - name: Collect installers
         run: |
