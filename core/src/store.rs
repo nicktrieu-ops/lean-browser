@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
+const SEARCH_URL: &str = "https://www.google.com/search?q=";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
     pub title: String,
@@ -18,7 +20,6 @@ pub struct HistoryEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrowserSettings {
     pub home_url: String,
-    pub search_engine_template: String,
     pub adblock_enabled: bool,
     pub download_dir: String,
     pub theme: String,
@@ -28,7 +29,6 @@ impl Default for BrowserSettings {
     fn default() -> Self {
         Self {
             home_url: "about:blank".to_string(),
-            search_engine_template: "https://duckduckgo.com/?q={}".to_string(),
             adblock_enabled: true,
             download_dir: "Downloads".to_string(),
             theme: "dark".to_string(),
@@ -106,10 +106,24 @@ impl BrowserStore {
         if looks_like_domain {
             format!("https://{trimmed}")
         } else {
-            let encoded = trimmed.replace(' ', "+");
-            self.settings.search_engine_template.replace("{}", &encoded)
+            format!("{SEARCH_URL}{}", encode_query(trimmed))
         }
     }
+}
+
+/// Encodes a search so that signs such as `&`, `#` and `+` stay part of it.
+fn encode_query(text: &str) -> String {
+    let mut encoded = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(byte as char)
+            }
+            b' ' => encoded.push('+'),
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
 }
 
 #[cfg(test)]
@@ -123,7 +137,11 @@ mod tests {
         assert_eq!(store.resolve_input("example.com"), "https://example.com");
         assert_eq!(
             store.resolve_input("fast lean browser"),
-            "https://duckduckgo.com/?q=fast+lean+browser"
+            "https://www.google.com/search?q=fast+lean+browser"
+        );
+        assert_eq!(
+            store.resolve_input("c++ & c# 100% café"),
+            "https://www.google.com/search?q=c%2B%2B+%26+c%23+100%25+caf%C3%A9"
         );
     }
 

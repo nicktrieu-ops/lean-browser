@@ -19,20 +19,13 @@
     nextDownloadId: 1,
     bookmarks: [
       { title: "Google", url: "https://www.google.com" },
-      { title: "DuckDuckGo", url: "https://duckduckgo.com" },
       { title: "Hacker News", url: "https://news.ycombinator.com" },
       { title: "GitHub", url: "https://github.com" },
     ],
     history: [],
-    searchEngine: "google",
   };
 
-  const searchEngines = {
-    google: { name: "Google", badge: "G", url: "https://www.google.com/search?q=" },
-    duckduckgo: { name: "DuckDuckGo", badge: "D", url: "https://duckduckgo.com/?q=" },
-    brave: { name: "Brave", badge: "B", url: "https://search.brave.com/search?q=" },
-  };
-  const engineOrder = ["google", "duckduckgo", "brave"];
+  const SEARCH_URL = "https://www.google.com/search?q=";
 
   async function call(cmd, args = {}) {
     if (isTauri) return tauriInvoke(cmd, args);
@@ -42,8 +35,7 @@
         if (!raw) return "about:blank";
         if (/^https?:\/\//.test(raw) || raw.startsWith("about:")) return raw;
         if (!raw.includes(" ") && raw.includes(".")) return `https://${raw}`;
-        const eng = searchEngines[local.searchEngine] || searchEngines.google;
-        return `${eng.url}${encodeURIComponent(raw).replace(/%20/g, "+")}`;
+        return `${SEARCH_URL}${encodeURIComponent(raw).replace(/%20/g, "+")}`;
       }
       case "check_adblock": {
         if (!local.adblockEnabled) return false;
@@ -837,30 +829,7 @@
   $("sb-theme").addEventListener("click", toggleTheme);
   $("sb-settings").addEventListener("click", () => togglePanel("settings-panel"));
 
-  function setSearchEngine(key) {
-    if (!searchEngines[key]) return;
-    local.searchEngine = key;
-    const eng = searchEngines[key];
-    const dot = $("engine-dot");
-    const name = $("engine-name");
-    const sel = $("settings-engine-select");
-    if (dot) {
-      dot.className = `engine-dot ${key}`;
-      dot.textContent = eng.badge;
-    }
-    if (name) name.textContent = eng.name;
-    if (sel) sel.value = key;
-    els.urlInput.placeholder = `Search ${eng.name} or enter URL...`;
-    els.ntpSearchInput.placeholder = `Search ${eng.name} or type a URL...`;
-    setStatus(`Search engine set to ${eng.name}`);
-  }
-
   $("profile-btn")?.addEventListener("click", () => togglePanel("settings-panel"));
-  $("engine-cycle-btn")?.addEventListener("click", () => {
-    const idx = engineOrder.indexOf(local.searchEngine);
-    setSearchEngine(engineOrder[(idx + 1) % engineOrder.length]);
-  });
-  $("settings-engine-select")?.addEventListener("change", (e) => setSearchEngine(e.target.value));
 
   const urlClearBtn = $("url-clear-btn");
   if (urlClearBtn) {

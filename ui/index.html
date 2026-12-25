@@ -142,10 +142,10 @@
             <div class="ntp-wordmark">LeanBrowser</div>
 
             <form class="ntp-search" id="ntp-search-form" autocomplete="off">
-              <button type="button" class="engine-chip" id="engine-cycle-btn" title="Switch search engine">
-                <span class="engine-dot google" id="engine-dot">G</span>
-                <span id="engine-name">Google</span>
-              </button>
+              <span class="engine-chip">
+                <span class="engine-dot">G</span>
+                <span>Google</span>
+              </span>
               <input id="ntp-search-input" type="text" autocapitalize="off" autocorrect="off" enterkeyhint="go" placeholder="Search Google or enter URL" />
               <button type="submit" class="search-go" aria-label="Search">
                 <svg viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
@@ -383,14 +383,6 @@
           <div class="panel-row hidden" id="ad-privacy-row">
             <span>Ad privacy</span>
             <button class="secondary-btn small" id="ad-privacy-btn">Change</button>
-          </div>
-          <div class="panel-section">
-            <label class="field-label" for="settings-engine-select">Search Engine</label>
-            <select id="settings-engine-select" class="select-input full">
-              <option value="google" selected>Google</option>
-              <option value="duckduckgo">DuckDuckGo</option>
-              <option value="brave">Brave Search</option>
-            </select>
           </div>
           <div class="panel-section">
             <div class="field-label">Shortcuts</div>
