@@ -217,17 +217,18 @@ jobs:
 
   ios:
     name: iOS
-    runs-on: macos-15
+    runs-on: macos-15-intel # Like the Mac builds. The simulator then runs an Intel build.
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios,x86_64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      # The prebuilt Mac binary is Intel only, and Homebrew refuses to install packages for it here.
-      - run: cargo install --locked "$TAURI_CLI"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: ${{ env.TAURI_CLI }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: tests/wgserver/go.mod
@@ -240,7 +241,7 @@ jobs:
 
       - name: Build for the simulator
         run: |
-          cargo tauri ios build --ci --no-sign --target aarch64-sim
+          cargo tauri ios build --ci --no-sign --target x86_64
           mv "$(find src-tauri/gen/apple/build -name LeanBrowser.app -path '*sim*' | head -1)" "$RUNNER_TEMP/"
 
       - name: Open a web page in the app
