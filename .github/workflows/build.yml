@@ -274,6 +274,7 @@ jobs:
 
       - name: Open a web page in the app
         env:
+          SMOKE_TIMEOUT: 300 # The simulator can take minutes to start an app.
           SMOKE_SCREENSHOT: xcrun simctl io booted screenshot screenshot.png
         run: |
           device=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][-1].udid')
@@ -287,6 +288,7 @@ jobs:
 
       - name: Open a web page through the VPN
         env:
+          SMOKE_TIMEOUT: 300
           SMOKE_SCREENSHOT: xcrun simctl io booted screenshot screenshot-vpn.png
         run: |
           export SMOKE_VPN="$RUNNER_TEMP/wgserver"
