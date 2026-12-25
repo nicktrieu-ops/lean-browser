@@ -7,8 +7,9 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 - **`core/` (`lean-browser-core`)** — Pure, portable Rust core ready to be reused on every platform:
   - `adblock.rs`: Fast EasyList / ABP / hosts-file domain & URL-token ad/tracker blocker with allowlists, stats, and cosmetic CSS rules.
   - `downloader.rs`: Media URL sniffer (`.mp4`, `.m3u8`, `.mpd`, YouTube, Vimeo, TikTok, etc.) + download queue + fast multi-fragment `yt-dlp` command builder (`--concurrent-fragments 8`).
-  - `vpn.rs`: WireGuard `.conf` parser, validator, profile manager, and tunnel state machine (BYO config: Mullvad, Proton, Cloudflare WARP, or self-hosted).
+  - `vpn.rs`: WireGuard `.conf` parser, validator and profile manager.
   - `store.rs`: Lightweight JSON-backed bookmarks, capped history (500 entries), settings, and omni-bar URL/search resolver.
+- **`tunnel/`** — WireGuard tunnel that runs inside the app, without admin rights (`boringtun` + `smoltcp`). See [VPN](#vpn).
 - **`src-tauri/`** — Thin Tauri v2 shell for desktop and mobile, exposing IPC commands for the UI.
 - **`browser-view/`** — The native web page view for Android (`WebView`, Kotlin) and iOS (`WKWebView`, Swift), where Tauri has no child webviews.
 - **`ui/`** — Zero-framework HTML/CSS/JS chrome (~15 KB) with tabs, omni-bar, Shield popover, Video Downloader drawer, WireGuard VPN panel, and keyboard shortcuts (`Ctrl/Cmd+T`, `L`, `W`).
@@ -17,17 +18,31 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 
 | Platform | Installer | Checked in CI |
 | --- | --- | --- |
-| Windows x64, ARM | `.exe`, `.msi` | Opens a web page |
-| macOS Intel | `.dmg` | Opens a web page |
+| Windows x64, ARM | `.exe`, `.msi` | Opens a web page, also through the VPN |
+| macOS Intel | `.dmg` | Opens a web page, also through the VPN |
 | macOS Apple Silicon | `.dmg` | Builds, signature verified |
-| Linux x64, ARM | `.AppImage`, `.deb`, `.rpm` | Opens a web page |
-| Android 7+ | `.apk` | Opens a web page in the emulator |
-| iOS, iPadOS 14+ | unsigned `.ipa` | Opens a web page in the simulator |
+| Linux x64, ARM | `.AppImage`, `.deb`, `.rpm` | Opens a web page, also through the VPN |
+| Android 7+ | `.apk` | Opens a web page in the emulator, also through the VPN |
+| iOS, iPadOS 14+ | unsigned `.ipa` | Opens a web page in the simulator, also through the VPN |
 
 - **iPhone and iPad:** Apple only lets signed apps run on a device, which needs an Apple Developer account.
 - **Android updates:** add the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` so every
   release is signed with the same key. Without them a new version only installs after removing the old one.
 - **Video downloads** use `yt-dlp`, so they only work on desktop.
+
+## VPN
+Bring a WireGuard `.conf` from a VPN provider or your own server, add it in the VPN panel and press Connect.
+
+- It covers the pages and video downloads in LeanBrowser, not other apps. "Open in system browser" goes outside it.
+- Name lookups go through the tunnel too, to the `DNS` server in the config, or 1.1.1.1 if there is none.
+- While the VPN is on and the server cannot be reached, pages do not load. They only load directly again once you turn
+  the VPN off. If it was on when the app closed, it is on at the next launch.
+- WebRTC (video calls in a page) is switched off while the VPN is on, because it goes around proxies.
+- It needs macOS 14 or iOS 17, or later. On Android it needs an up-to-date Android System WebView.
+- On Windows and Linux, pages opened with the VPN on keep their own cookies, so you sign in to sites separately.
+- Profiles, including their private keys, are kept in `vpn.json` in the app's data folder, readable only by your user
+  account on macOS and Linux.
+- Configs with more than one `[Peer]` are not supported.
 
 ## Quick start
 
@@ -65,6 +80,11 @@ cargo tauri ios init && cargo tauri ios dev          # on a Mac
 node tests/smoke.mjs src-tauri/target/release/lean-browser "{url}"
 ```
 
+The tunnel is tested against a separate WireGuard server, `tests/wgserver`, which needs Go:
+```bash
+go build -C tests/wgserver -o /tmp/wgserver
+WGSERVER=/tmp/wgserver cargo test -p lean-browser-tunnel
+```
+
 ## Roadmap
 - **Native network interception:** Hook `adblock.rs` directly into platform WebView request interceptors (`WKContentRuleList` on iOS/macOS, `shouldInterceptRequest` on Android).
-- **Live WireGuard tunnel daemon:** Connect `vpn.rs` profiles to `wg-quick` / `boringtun`.
