@@ -8,7 +8,7 @@ pub use downloader::{
     DetectedMedia, DownloadJob, DownloadManager, DownloadQuality, DownloadStatus, MediaKind,
 };
 pub use store::{Bookmark, BrowserSettings, BrowserStore, HistoryEntry};
-pub use vpn::{VpnManager, VpnState, VpnStatus, WireGuardProfile};
+pub use vpn::{IpNet, VpnManager, VpnState, VpnStatus, WireGuardProfile};
 
 /// Unified browser state owned by desktop (Tauri) and future mobile (FFI) shells.
 #[derive(Debug, Default)]
