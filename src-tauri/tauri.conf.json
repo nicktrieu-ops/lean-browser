@@ -33,6 +33,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "iOS": {
+      "template": "ios-project.yml"
+    },
     "macOS": {
       "signingIdentity": "-"
     }

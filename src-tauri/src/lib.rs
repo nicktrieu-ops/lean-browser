@@ -292,6 +292,12 @@ pub fn run() {
             open_external,
             startup_url,
             ads::get_ads,
+            #[cfg(mobile)]
+            ads::load_banner,
+            #[cfg(mobile)]
+            ads::place_banner,
+            #[cfg(mobile)]
+            ads::show_ad_privacy,
             resolve_url,
             check_adblock,
             toggle_adblock,

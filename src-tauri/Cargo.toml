@@ -9,6 +9,10 @@ description = "Fast, lean, zero-bloat browser powered by Tauri + Rust"
 name = "lean_browser_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Shows Google's test ads on phones, in place of the real ones.
+test-ads = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

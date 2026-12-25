@@ -46,10 +46,16 @@ Bring a WireGuard `.conf` from a VPN provider or your own server, add it in the 
 
 ## Ads
 One line of text at the bottom of the window, outside the page. It has no pictures, movement or tracking, and it changes
-every 10 minutes.
+every 10 minutes. On phones a small Google AdMob banner can take its place.
 
 To change the ads, edit `ui/ads.json` on `main`. The Pages workflow publishes it, and apps pick it up at their next
 launch, without a new release. Each entry needs a `text` of up to 90 characters and an `https://` `url`.
+
+AdMob is built in but off until the app has its own ad IDs, because Google holds back ads from apps that are not in an app
+store. To turn it on, put the IDs from [apps.admob.com](https://apps.admob.com) into `src-tauri/src/ads.rs`,
+`browser-view/android/src/main/AndroidManifest.xml` and `src-tauri/Info.ios.plist`. Google's ads track people and do not go
+through the VPN, so the app asks for consent where Google requires it, and shows only the text ads while the VPN is on. To
+try it with Google's test ads, add `--features test-ads` to the phone commands below, as the pull request builds do.
 
 ## Quick start
 
@@ -78,8 +84,9 @@ cd src-tauri && cargo tauri build
 ### 3. Run on a phone
 Follow the [Tauri mobile prerequisites](https://v2.tauri.app/start/prerequisites/#configure-for-mobile-targets), then:
 ```bash
+cd src-tauri
 cargo tauri android init && cargo tauri android dev
-cargo tauri ios init && cargo tauri ios dev          # on a Mac
+cargo tauri ios init && cargo tauri ios dev          # on a Mac with Xcode 26.2 or later
 ```
 
 ### Test a build

@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -28,6 +29,7 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.util.concurrent.Executor
 import kotlin.math.roundToInt
@@ -56,6 +58,12 @@ class SetProxyArgs {
     var port: Int = 0
 }
 
+@InvokeArg
+class LoadBannerArgs {
+    lateinit var appId: String
+    lateinit var unitId: String
+}
+
 /** WebRTC finds its own way to other computers, past any proxy, and shows them the real address. */
 private const val BLOCK_WEBRTC = """
 for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"]) {
@@ -70,6 +78,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     private var page: WebView? = null
     private var script = ""
     private var usesProxy = false
+    private val banner = AdBanner(activity)
 
     private val fullscreenClient = FullscreenClient()
 
@@ -146,6 +155,8 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
             }
             closePage()
             usesProxy = port != 0
+            // Google's ads do not go through the proxy, and would see the real address.
+            if (usesProxy) banner.remove()
             val executor = Executor { it.run() }
             val done = Runnable { invoke.resolve() }
             if (usesProxy) {
@@ -155,6 +166,42 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
                 ProxyController.getInstance().clearProxyOverride(executor, done)
             }
         }
+    }
+
+    @Command
+    fun loadBanner(invoke: Invoke) {
+        val args = invoke.parseArgs(LoadBannerArgs::class.java)
+        activity.runOnUiThread {
+            val done = { loaded: Boolean ->
+                invoke.resolve(JSObject().apply {
+                    put("loaded", loaded)
+                    put("privacyOptions", banner.needsPrivacyOptions)
+                })
+            }
+            if (usesProxy) done(false) else banner.load(args.appId, args.unitId, done)
+        }
+    }
+
+    /** Centers the banner in the ad strip. */
+    @Command
+    fun placeBanner(invoke: Invoke) {
+        val args = invoke.parseArgs(SetBoundsArgs::class.java)
+        activity.runOnUiThread {
+            banner.view?.let {
+                if (it.parent == null) content.addView(it, 1) // Over the UI, under fullscreen videos.
+                val x = args.x + (args.width - AdBanner.WIDTH) / 2
+                val y = args.y + (args.height - AdBanner.HEIGHT) / 2
+                place(it, x, y, AdBanner.WIDTH, AdBanner.HEIGHT)
+                it.visibility = if (args.visible) View.VISIBLE else View.GONE
+                if (args.visible) Log.i("LeanBrowser", "AdMob ad shown at $x, $y")
+            }
+            invoke.resolve()
+        }
+    }
+
+    @Command
+    fun showAdPrivacy(invoke: Invoke) {
+        activity.runOnUiThread { banner.showPrivacyOptions { invoke.resolve() } }
     }
 
     @Command
@@ -178,6 +225,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
+        banner.remove()
         closePage()
     }
 
@@ -209,7 +257,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /** Bounds arrive in CSS pixels, which are density-independent pixels on Android. */
-    private fun place(view: WebView, x: Double, y: Double, width: Double, height: Double) {
+    private fun place(view: View, x: Double, y: Double, width: Double, height: Double) {
         val density = activity.resources.displayMetrics.density
         fun px(value: Double) = (value * density).roundToInt()
         view.layoutParams = FrameLayout.LayoutParams(px(width), px(height)).apply {

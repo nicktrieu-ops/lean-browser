@@ -838,6 +838,10 @@ kbd {
 }
 .ad-link:hover { color: var(--text); }
 
+/* On phones a native 320 x 50 AdMob banner can lie over the strip. */
+.ad-strip.has-banner { height: 56px; }
+.ad-strip.has-banner > * { display: none; }
+
 /* Ultra-thin quiet status bar */
 .status-bar {
   display: flex;
@@ -893,7 +897,7 @@ kbd {
   .omnibox input, .ntp-search input, .palette input,
   .text-input, .select-input, .textarea-input { font-size: 16px; }
 
-  .ad-strip { height: 36px; font-size: 12.5px; }
+  .ad-strip:not(.has-banner) { height: 36px; font-size: 12.5px; }
 
   .panel { left: 8px; width: auto; }
   .panel-header .icon-btn { width: 36px; height: 36px; }
