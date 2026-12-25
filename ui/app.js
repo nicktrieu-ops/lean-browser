@@ -820,6 +820,7 @@
   let ad = null;
   /** Whether an AdMob banner, which only phones have, covers the strip. */
   let hasBanner = false;
+  let bannerRetry = 0;
 
   function showNextAd() {
     ad = ads[(ads.indexOf(ad) + 1) % ads.length] || null;
@@ -841,11 +842,17 @@
     syncBanner();
   }
 
-  async function loadBanner() {
+  /** Loads a banner. When none comes, as without internet, it tries again later, less and less often. */
+  async function loadBanner(retryMs = 60 * 1000) {
+    clearTimeout(bannerRetry);
     const status = await call("load_banner");
     $("ad-privacy-row").classList.toggle("hidden", !status.privacyOptions);
     // The VPN, which removes the banner, may have come on in the meantime.
     setBanner(status.loaded && !vpnStatus.active_profile);
+    clearTimeout(bannerRetry);
+    if (!hasBanner && !vpnStatus.active_profile) {
+      bannerRetry = setTimeout(() => loadBanner(Math.min(retryMs * 2, AD_CHANGE_MS)).catch(() => {}), retryMs);
+    }
   }
 
   /** Keeps the banner on the strip, which phones held sideways do not show. */

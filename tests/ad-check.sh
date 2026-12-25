@@ -18,5 +18,5 @@ for _ in $(seq 12); do
   sleep 5
 done
 echo "FAIL: no Google ad after a minute"
-grep -iE "admob|leanbrowser|ads" <<<"$log" | tail -40 || true
+grep -E "LeanBrowser|AdMob|Ads( |:|$)" <<<"$log" | tail -40 || true
 exit 1
