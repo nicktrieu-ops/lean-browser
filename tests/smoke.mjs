@@ -5,6 +5,7 @@
 // Serves a page over plain http, runs the command ("{url}" is replaced by the page's address) and
 // passes once the page, running inside the app, reports back a sensible size.
 //   SMOKE_HOST        host name of this machine as the app sees it (default 127.0.0.1)
+//   SMOKE_TIMEOUT     seconds to wait for the page (default 90)
 //   SMOKE_SCREENSHOT  shell command to run once the page has loaded
 //
 // With SMOKE_VPN, the path of the server built from tests/wgserver or of tests/ovpnserver.mjs, the
@@ -19,7 +20,7 @@ import { createInterface } from "node:readline";
 
 const PORT = 8765;
 const VPN_PORT = 51820;
-const TIMEOUT_MS = 90_000;
+const TIMEOUT_MS = (Number(process.env.SMOKE_TIMEOUT) || 90) * 1000;
 const PAGE = `<!DOCTYPE html><meta name="viewport" content="width=device-width">
 <title>Smoke test</title>
 <body style="margin:0;height:100vh;box-sizing:border-box;border:8px solid red;background:#0a0;color:#fff;font:28px sans-serif">
