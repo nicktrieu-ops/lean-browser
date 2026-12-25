@@ -3,13 +3,15 @@ use lean_browser_core::{
     DownloadQuality, DownloadStatus, HistoryEntry, VpnStatus,
 };
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::webview::WebviewBuilder;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, State, Url, WebviewUrl};
+use tauri::{AppHandle, State, Url};
+use tauri_plugin_opener::OpenerExt;
 
-const BROWSER_VIEW_LABEL: &str = "browser-view";
+#[cfg_attr(desktop, path = "page_view_desktop.rs")]
+#[cfg_attr(mobile, path = "page_view_mobile.rs")]
+mod page_view;
+use page_view::Bounds;
 
 struct AppState(Mutex<BrowserCore>);
 
@@ -60,12 +62,7 @@ async fn navigate_native_webview(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    let parsed = Url::parse(&url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
-    let safe_w = width.max(100.0);
-    let safe_h = height.max(100.0);
-    let pos = LogicalPosition::new(x, y);
-    let size = LogicalSize::new(safe_w, safe_h);
-
+    let url = Url::parse(&url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
     let (enabled, cosmetic_css) = {
         let core = state.0.lock().unwrap();
         (core.adblock.enabled, core.adblock.cosmetic_css())
@@ -75,79 +72,60 @@ async fn navigate_native_webview(
     } else {
         String::new()
     };
-
-    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
-        let _ = webview.set_position(pos);
-        let _ = webview.set_size(size);
-        let _ = webview.show();
-        webview.navigate(parsed).map_err(|e| e.to_string())?;
-        if !inject_js.is_empty() {
-            let _ = webview.eval(&inject_js);
-        }
-        return Ok(());
-    }
-
-    let window = app
-        .get_window("main")
-        .ok_or_else(|| "Main window not found".to_string())?;
-
-    let mut builder = WebviewBuilder::new(BROWSER_VIEW_LABEL, WebviewUrl::External(parsed));
-    if !inject_js.is_empty() {
-        builder = builder.initialization_script(&inject_js);
-    }
-
-    window
-        .add_child(builder, pos, size)
-        .map_err(|e| format!("Failed to create native browser webview: {e}"))?;
-    Ok(())
+    page_view::navigate(&app, url, &inject_js, Bounds::new(x, y, width, height)).await
 }
 
 #[tauri::command]
-fn sync_native_webview_bounds(
+async fn sync_native_webview_bounds(
     app: AppHandle,
     x: f64,
     y: f64,
     width: f64,
     height: f64,
     visible: bool,
-) {
-    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
-        if visible {
-            let _ = webview.set_position(LogicalPosition::new(x, y));
-            let _ = webview.set_size(LogicalSize::new(width.max(100.0), height.max(100.0)));
-            let _ = webview.show();
-        } else {
-            let _ = webview.hide();
-        }
-    }
+) -> Result<(), String> {
+    page_view::set_bounds(&app, Bounds::new(x, y, width, height), visible).await
 }
 
 #[tauri::command]
-fn hide_native_webview(app: AppHandle) {
-    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
-        let _ = webview.hide();
-    }
+async fn hide_native_webview(app: AppHandle) -> Result<(), String> {
+    page_view::hide(&app).await
 }
 
 #[tauri::command]
-fn native_back(app: AppHandle) {
-    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
-        let _ = webview.eval("window.history.back()");
-    }
+async fn native_back(app: AppHandle) -> Result<(), String> {
+    page_view::back(&app).await
 }
 
 #[tauri::command]
-fn native_forward(app: AppHandle) {
-    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
-        let _ = webview.eval("window.history.forward()");
-    }
+async fn native_forward(app: AppHandle) -> Result<(), String> {
+    page_view::forward(&app).await
 }
 
 #[tauri::command]
-fn native_reload(app: AppHandle) {
-    if let Some(webview) = app.get_webview(BROWSER_VIEW_LABEL) {
-        let _ = webview.eval("window.location.reload()");
+async fn native_reload(app: AppHandle) -> Result<(), String> {
+    page_view::reload(&app).await
+}
+
+/// Opens a page in the system browser.
+#[tauri::command]
+async fn open_external(app: AppHandle, url: String) -> Result<(), String> {
+    let url = Url::parse(&url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(format!("Cannot open {} links externally", url.scheme()));
     }
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// The page to open at launch, from `lean-browser <url>` or the `LEANBROWSER_URL` variable.
+#[tauri::command]
+fn startup_url() -> Option<String> {
+    std::env::args()
+        .skip(1)
+        .chain(std::env::var("LEANBROWSER_URL"))
+        .find(|arg| arg.starts_with("http://") || arg.starts_with("https://"))
 }
 
 #[tauri::command]
@@ -194,6 +172,24 @@ fn detect_media(url: String) -> Option<DetectedMedia> {
     DownloadManager::detect_media(&url)
 }
 
+#[cfg(desktop)]
+fn spawn_ytdlp(args: &[String]) -> DownloadStatus {
+    match std::process::Command::new("yt-dlp").args(args).spawn() {
+        Ok(_child) => DownloadStatus::Downloading,
+        Err(err) => DownloadStatus::Failed(format!(
+            "yt-dlp not found or failed to start: {err}. Install yt-dlp + ffmpeg for fast downloads."
+        )),
+    }
+}
+
+/// Android and iOS do not let apps run command line tools such as yt-dlp.
+#[cfg(mobile)]
+fn spawn_ytdlp(_args: &[String]) -> DownloadStatus {
+    DownloadStatus::Failed(
+        "Video downloads use yt-dlp, which only runs on Windows, macOS and Linux.".to_string(),
+    )
+}
+
 #[tauri::command]
 fn start_video_download(
     state: State<AppState>,
@@ -209,12 +205,7 @@ fn start_video_download(
     };
 
     let job_id = job.id;
-    let status = match Command::new("yt-dlp").args(&args).spawn() {
-        Ok(_child) => DownloadStatus::Downloading,
-        Err(err) => DownloadStatus::Failed(format!(
-            "yt-dlp not found or failed to start: {err}. Install yt-dlp + ffmpeg for fast downloads."
-        )),
-    };
+    let status = spawn_ytdlp(&args);
 
     let mut core = state.0.lock().unwrap();
     core.downloader.update_status(
@@ -297,7 +288,10 @@ fn list_history(state: State<AppState>) -> Vec<HistoryEntry> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    #[cfg(mobile)]
+    let builder = builder.plugin(tauri_plugin_browser_view::init());
+    builder
         .manage(AppState(Mutex::new(BrowserCore::new())))
         .invoke_handler(tauri::generate_handler![
             navigate_native_webview,
@@ -306,6 +300,8 @@ pub fn run() {
             native_back,
             native_forward,
             native_reload,
+            open_external,
+            startup_url,
             resolve_url,
             check_adblock,
             toggle_adblock,

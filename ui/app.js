@@ -507,7 +507,7 @@
     for (const job of list) {
       const item = document.createElement("div");
       item.className = "download-item";
-      const statusText = typeof job.status === "string" ? job.status : JSON.stringify(job.status);
+      const statusText = typeof job.status === "string" ? job.status : `Failed: ${job.status.Failed}`;
       item.innerHTML = `<div class="url"></div><div class="meta"></div>`;
       item.querySelector(".url").textContent = job.url;
       item.querySelector(".meta").textContent = `${job.quality} • ${statusText}`;
@@ -624,6 +624,8 @@
     setTimeout(syncNativeOverlay, 160);
   });
   window.addEventListener("resize", syncNativeOverlay);
+  // Also covers rotation, the on-screen keyboard and the switch to the phone layout.
+  new ResizeObserver(syncNativeOverlay).observe($("viewport"));
   document.querySelectorAll(".ws-btn").forEach((b) => {
     b.addEventListener("click", () => switchWorkspace(b.dataset.workspace));
   });
@@ -715,10 +717,12 @@
 
   els.omniboxForm.addEventListener("submit", (e) => {
     e.preventDefault();
+    els.urlInput.blur(); // Closes the on-screen keyboard.
     navigate(els.urlInput.value);
   });
   els.ntpSearchForm.addEventListener("submit", (e) => {
     e.preventDefault();
+    els.ntpSearchInput.blur();
     navigate(els.ntpSearchInput.value);
   });
 
@@ -771,6 +775,12 @@
   $("open-external-btn")?.addEventListener("click", () => {
     const t = currentTab();
     if (!t || t.url === "about:blank") return;
+    if (isTauri) {
+      call("open_external", { url: t.url })
+        .then(() => setStatus(`Opened ${t.title} in system browser`))
+        .catch((err) => setStatus(`Could not open system browser: ${err}`));
+      return;
+    }
     window.open(t.url, "_blank", "noopener,noreferrer");
     setStatus(`Opened ${t.title} in new tab`);
   });
@@ -889,9 +899,18 @@
     }
   });
 
+  // Shortcut hints are written for Mac keyboards.
+  if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
+    document.querySelectorAll("kbd, .kbd-btn, [title*='⌘']").forEach((el) => {
+      el.title = el.title.replace("⌘", "Ctrl+");
+      if (!el.children.length) el.textContent = el.textContent.replace(/⌘\s?/, "Ctrl+");
+    });
+  }
+
   // Boot
   createTab("about:blank");
   refreshAdBlockUI();
   renderBookmarks();
   call("get_vpn_status").then(renderVpnStatus);
+  call("startup_url").then((url) => url && navigate(url));
 })();

@@ -55,7 +55,11 @@ svg {
 .app-frame {
   display: flex;
   height: 100vh;
+  height: 100dvh;
   width: 100vw;
+  /* Clear of the notch and the home indicator on iOS; zero elsewhere. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--chrome);
 }
 
 /* Slim Left Rail */
@@ -439,13 +443,12 @@ svg {
   height: 100%;
   overflow-y: auto;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 32px 24px 64px;
 }
 .ntp-inner {
   width: 100%;
   max-width: 580px;
+  margin: auto; /* Centers, but still scrolls from the top when the window is short. */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -796,6 +799,54 @@ kbd {
 
 .hidden { display: none !important; }
 
+/* Phones: the left rail becomes a bottom bar, and controls grow to finger size. */
 @media (max-width: 640px) {
   .speed-dial { grid-template-columns: repeat(3, 1fr); }
+
+  .app-frame { flex-direction: column-reverse; }
+  .browser-shell { min-height: 0; }
+  .sidebar, .sidebar.collapsed {
+    width: 100%;
+    height: 48px;
+    padding: 0 6px;
+    flex-direction: row;
+    border-right: none;
+    border-top: 1px solid var(--border);
+  }
+  .sidebar-top, .sidebar-bottom { display: contents; }
+  .sidebar .brand-sb, .sb-divider, #sb-theme { display: none; }
+  .sb-btn { width: 40px; height: 40px; }
+  .sb-btn svg { width: 19px; height: 19px; }
+
+  .ws-chip, .kbd-btn, .omni-vpn, #reader-btn, #download-btn, .status-bar { display: none; }
+  .tab-bar { height: 42px; }
+  .tabs-scroll { max-width: none; flex: 1; }
+  .tab-bar-spacer { display: none; }
+  .tab { height: 36px; }
+  .tab-close { width: 28px; height: 28px; font-size: 12px; }
+  .tab-add { width: 34px !important; height: 34px !important; margin-bottom: 0; }
+  .avatar-btn { display: none; }
+
+  .toolbar { height: 50px; gap: 4px; padding: 0 6px; }
+  .toolbar .icon-btn { width: 36px; height: 36px; }
+  .omnibox { height: 38px; min-width: 0; }
+  .omnibox input { min-width: 0; }
+  .omni-icon { width: 30px; height: 30px; }
+  .shields-pill { height: 28px; }
+  .bookmarks-bar { height: 36px; }
+  .bm-item { padding: 7px 10px; }
+  .bm-hide { width: 30px; height: 30px; }
+
+  /* iOS zooms the whole UI when a focused field is smaller than 16px. */
+  .omnibox input, .ntp-search input, .palette input,
+  .text-input, .select-input, .textarea-input { font-size: 16px; }
+
+  .panel { left: 8px; width: auto; }
+  .panel-header .icon-btn { width: 36px; height: 36px; }
+}
+
+/* Phones held sideways: spend the little height there is on the page. */
+@media (max-height: 480px) {
+  .bookmarks-bar, .status-bar { display: none; }
+  .sidebar { overflow-y: auto; scrollbar-width: none; justify-content: flex-start; }
 }

@@ -2,7 +2,7 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>LeanBrowser</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%2318181b'/%3E%3Ctext x='50%25' y='55%25' text-anchor='middle' dominant-baseline='middle' font-family='system-ui,sans-serif' font-size='36' font-weight='700' fill='%23ffffff'%3EL%3C/text%3E%3C/svg%3E" />
   <link rel="stylesheet" href="styles.css" />
@@ -93,7 +93,7 @@
 
           <input
             id="url-input"
-            type="text"
+            type="text" autocapitalize="off" autocorrect="off" enterkeyhint="go"
             placeholder="Search or enter website"
             aria-label="Address bar"
             spellcheck="false"
@@ -145,7 +145,7 @@
                 <span class="engine-dot google" id="engine-dot">G</span>
                 <span id="engine-name">Google</span>
               </button>
-              <input id="ntp-search-input" type="text" placeholder="Search Google or enter URL" />
+              <input id="ntp-search-input" type="text" autocapitalize="off" autocorrect="off" enterkeyhint="go" placeholder="Search Google or enter URL" />
               <button type="submit" class="search-go" aria-label="Search">
                 <svg viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
               </button>
@@ -276,7 +276,7 @@
           </div>
           <div class="panel-section">
             <label class="field-label" for="video-url-input">URL</label>
-            <input id="video-url-input" class="text-input" type="text" placeholder="Paste video or .m3u8 link" />
+            <input id="video-url-input" class="text-input" type="text" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="Paste video or .m3u8 link" />
             <div class="inline-row">
               <select id="video-quality" class="select-input" aria-label="Video quality">
                 <option value="Best">Best</option>
@@ -397,7 +397,7 @@
 
       <!-- Ultra-thin quiet status bar -->
       <footer class="status-bar">
-        <span id="status-msg">LeanBrowser v0.2.3</span>
+        <span id="status-msg">LeanBrowser v0.3.0</span>
         <span id="runtime-mode">Native</span>
       </footer>
     </div>
