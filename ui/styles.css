@@ -303,6 +303,20 @@ svg {
   background: var(--accent);
 }
 
+.dl-percent {
+  position: absolute;
+  bottom: -3px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  line-height: 12px;
+  pointer-events: none;
+}
+
 /* Omnibox */
 .omnibox {
   flex: 1;
@@ -679,8 +693,9 @@ svg {
 }
 .text-input:focus, .select-input:focus, .textarea-input:focus { border-color: var(--accent); }
 .textarea-input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; resize: vertical; }
-.inline-row { display: flex; gap: 6px; }
-.inline-row .select-input { flex: 1; }
+.folder-row { display: flex; align-items: center; gap: 6px; }
+.folder-row .text-input { flex: 1; min-width: 0; }
+.folder-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 
 .primary-btn, .secondary-btn {
   padding: 7px 12px;
@@ -725,6 +740,8 @@ select.select-input {
 .list-item:hover { border-color: var(--muted); }
 .download-item .url, .list-item .url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .download-item .meta, .list-item .meta { color: var(--muted); font-size: 11px; }
+.download-item { cursor: default; }
+.download-item .secondary-btn { margin-top: 6px; padding: 4px 9px; font-size: 11px; }
 .empty-msg { color: var(--muted); font-size: 12px; }
 
 .shortcut-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); }

@@ -1,6 +1,10 @@
 //! The web page area on Windows, macOS and Linux: a second webview inside the main window.
 
 use crate::vpn::Vpn;
+use lean_browser_core::downloader::PAGE_SCAN;
+use lean_browser_core::PageVideo;
+use std::sync::Mutex;
+use std::time::Duration;
 use tauri::webview::WebviewBuilder;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl};
 
@@ -153,6 +157,29 @@ pub async fn forward(app: &AppHandle) -> Result<(), String> {
 
 pub async fn reload(app: &AppHandle) -> Result<(), String> {
     eval(app, "window.location.reload()")
+}
+
+/// The page that is open and the video in it. Without an answer from the page, only its address.
+pub async fn video(app: &AppHandle) -> Option<PageVideo> {
+    let webview = view(app)?;
+    let url = webview.url().ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let tx = Mutex::new(Some(tx));
+    let asked = webview.eval_with_callback(PAGE_SCAN, move |json| {
+        if let Some(tx) = tx.lock().unwrap().take() {
+            let _ = tx.send(json);
+        }
+    });
+    let answer = match asked {
+        Ok(()) => tokio::time::timeout(Duration::from_secs(3), rx).await.ok().and_then(Result::ok),
+        Err(_) => None,
+    };
+    let page = answer.and_then(|json| serde_json::from_str::<PageVideo>(&json).ok());
+    // Another address means that the page before this one was still showing.
+    Some(page.filter(|page| page.url == url.as_str()).unwrap_or(PageVideo {
+        url: url.into(),
+        ..Default::default()
+    }))
 }
 
 fn eval(app: &AppHandle, js: &str) -> Result<(), String> {

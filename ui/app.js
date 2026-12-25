@@ -16,7 +16,6 @@
       "outbrain.com",
     ],
     downloads: [],
-    nextDownloadId: 1,
     bookmarks: [
       { title: "Google", url: "https://www.google.com" },
       { title: "Hacker News", url: "https://news.ycombinator.com" },
@@ -60,17 +59,9 @@
         if (/youtube\.com\/watch|youtu\.be\/|vimeo\.com\/|tiktok\.com\//.test(u)) return { url: args.url, label: "Page Video (yt-dlp)" };
         return null;
       }
-      case "start_video_download": {
-        const job = {
-          id: local.nextDownloadId++,
-          url: args.url,
-          quality: args.quality,
-          status: "Queued (preview mode — run in Tauri with yt-dlp)",
-          progress_percent: 0,
-        };
-        local.downloads.unshift(job);
-        return job;
-      }
+      case "download_video":
+      case "choose_download_folder":
+        throw new Error("Downloads only work in the LeanBrowser app, not in this preview.");
       case "list_downloads":
         return local.downloads;
       case "get_vpn_status":
@@ -162,7 +153,11 @@
     videoUrlInput: $("video-url-input"),
     videoQuality: $("video-quality"),
     startDownloadBtn: $("start-download-btn"),
-    mediaDetectedHint: $("media-detected-hint"),
+    downloadTabBtn: $("download-tab-btn"),
+    downloadPercent: $("download-percent"),
+    downloadFeedback: $("download-feedback"),
+    downloadFolder: $("download-folder"),
+    downloadFolderBtn: $("download-folder-btn"),
     downloadsList: $("downloads-list"),
     ntpVpnStat: $("ntp-vpn-stat"),
     vpnHero: $("vpn-hero"),
@@ -293,19 +288,15 @@
     renderTabs();
     syncViewport();
     setStatus(`Opened ${tab.title}`);
+  }
 
-    if (resolved !== "about:blank") {
-      const media = await call("detect_media", { url: resolved });
-      if (media) {
-        els.mediaDot.classList.remove("hidden");
-        els.sbMediaPip.classList.remove("hidden");
-        els.videoUrlInput.value = media.url;
-        els.mediaDetectedHint.textContent = `Detected: ${media.label} — ready for fast download`;
-      } else {
-        els.mediaDot.classList.add("hidden");
-        els.sbMediaPip.classList.add("hidden");
-      }
-    }
+  /** Marks the download button on pages that are known to have a video. */
+  async function updateMediaDot() {
+    const url = currentTab()?.url;
+    const media = url && url !== "about:blank" && (await call("detect_media", { url }));
+    if (url !== currentTab()?.url) return;
+    els.mediaDot.classList.toggle("hidden", !media);
+    els.sbMediaPip.classList.toggle("hidden", !media);
   }
 
   /** Set when a page should load once the panel that covers it closes. */
@@ -348,6 +339,7 @@
     if (!tab) return;
     loadPending = false;
     showViewError("");
+    updateMediaDot();
 
     els.readerBtn.classList.toggle("active", readerMode);
     if (readerMode) {
@@ -463,6 +455,7 @@
     syncNativeOverlay();
     // The server list may have been updated.
     if (id === "vpn-panel") refreshVpnStatus();
+    if (id === "download-panel") showDownloadFolder();
   }
 
   function formatSaved(count) {
@@ -535,21 +528,116 @@
     }
   }
 
-  function renderDownloads(list) {
-    if (!list || list.length === 0) {
+  const isActive = (job) => job.status === "Preparing" || job.status === "Downloading";
+  let downloads = [];
+  let downloadTimer = null;
+
+  function downloadText(job) {
+    const percent = `${Math.round(job.progress_percent)}%`;
+    if (job.status.Failed) return job.status.Failed;
+    return {
+      Preparing: job.progress_percent
+        ? `Getting the download tools, only the first time: ${percent}`
+        : "Looking for the video…",
+      Downloading: percent,
+      Completed: "Saved. Click to show it.",
+      Cancelled: "Cancelled",
+    }[job.status];
+  }
+
+  function renderDownloads() {
+    if (!downloads.length) {
       els.downloadsList.innerHTML = `<div class="empty-msg">No downloads yet.</div>`;
       return;
     }
     els.downloadsList.innerHTML = "";
-    for (const job of list) {
-      const item = document.createElement("div");
-      item.className = "download-item";
-      const statusText = typeof job.status === "string" ? job.status : `Failed: ${job.status.Failed}`;
+    for (const job of [...downloads].reverse()) {
+      const done = job.status === "Completed";
+      const item = document.createElement(done ? "button" : "div");
+      item.className = done ? "list-item" : "download-item";
       item.innerHTML = `<div class="url"></div><div class="meta"></div>`;
-      item.querySelector(".url").textContent = job.url;
-      item.querySelector(".meta").textContent = `${job.quality} • ${statusText}`;
+      item.querySelector(".url").textContent = job.title || job.url;
+      item.querySelector(".meta").textContent = downloadText(job);
+      if (done) {
+        item.addEventListener("click", () =>
+          call("show_download", { id: job.id }).catch((err) => setStatus(String(err)))
+        );
+      }
+      if (isActive(job)) {
+        const cancel = document.createElement("button");
+        cancel.className = "secondary-btn";
+        cancel.textContent = "Cancel";
+        cancel.addEventListener("click", () => call("cancel_download", { id: job.id }).then(refreshDownloads));
+        item.append(cancel);
+      }
       els.downloadsList.appendChild(item);
     }
+  }
+
+  async function refreshDownloads() {
+    clearTimeout(downloadTimer);
+    const before = downloads;
+    downloads = (await call("list_downloads")) || [];
+    // Building the list again would take the focus and clicks from its buttons.
+    if (JSON.stringify(before) !== JSON.stringify(downloads)) renderDownloads();
+
+    const active = downloads.filter(isActive);
+    const latest = active.at(-1);
+    els.downloadPercent.classList.toggle("hidden", !latest);
+    if (latest) {
+      els.downloadPercent.textContent = latest.progress_percent ? `${Math.round(latest.progress_percent)}%` : "…";
+      setStatus(`${latest.title || latest.url}: ${downloadText(latest)}`);
+    }
+    for (const job of downloads) {
+      const wasActive = before.some((old) => old.id === job.id && isActive(old));
+      if (!wasActive || isActive(job)) continue;
+      if (job.status === "Completed") setStatus(`Saved ${job.title || job.url}`);
+      else if (job.status === "Cancelled") setStatus("Download cancelled");
+      else showDownloadProblem(job.status.Failed);
+    }
+    if (active.length) downloadTimer = setTimeout(refreshDownloads, 500);
+  }
+
+  function showDownloadProblem(text) {
+    setStatus(text);
+    togglePanel("download-panel", true);
+    els.downloadFeedback.textContent = text;
+  }
+
+  let startingDownload = false;
+
+  /** Saves the video at `url`, or the one in the current tab. */
+  async function download(url = null) {
+    const tab = currentTab();
+    if (!url && (!tab || tab.url === "about:blank")) {
+      showDownloadProblem("Open a page with a video first.");
+      return;
+    }
+    // This tab's page has not loaded yet, so the page area still has the one before.
+    if (!url && loadPending) url = tab.url;
+    // The folder window may still be open.
+    if (startingDownload) return;
+    startingDownload = true;
+    els.downloadFeedback.textContent = "";
+    setStatus("Looking for the video…");
+    try {
+      const job = await call("download_video", { url, quality: els.videoQuality.value });
+      if (job) await refreshDownloads();
+      else setStatus("Nothing was downloaded, because no folder was chosen");
+      if (job && url === els.videoUrlInput.value.trim()) els.videoUrlInput.value = "";
+    } catch (err) {
+      showDownloadProblem(err.message || String(err));
+    } finally {
+      startingDownload = false;
+      showDownloadFolder();
+    }
+  }
+
+  async function showDownloadFolder() {
+    const folder = await call("get_download_folder");
+    els.downloadFolder.textContent = folder || "You choose it at the first download";
+    els.downloadFolder.title = folder || "";
+    els.downloadFolderBtn.textContent = folder ? "Change" : "Choose";
   }
 
   let vpnStatus = { state: "Disconnected", active_profile: null, profiles: [], logins: {}, servers: [] };
@@ -788,7 +876,7 @@
   const commands = [
     { label: "New Tab", hint: "Ctrl/⌘ T", run: () => createTab("about:blank") },
     { label: "Toggle Reader Mode", hint: "Firefox-style", run: () => { readerMode = !readerMode; syncViewport(); } },
-    { label: "Open Video Downloader", hint: "yt-dlp 8×", run: () => togglePanel("download-panel", true) },
+    { label: "Open Video Downloader", hint: "Downloads", run: () => togglePanel("download-panel", true) },
     { label: "Open Shields & Ad Blocker", hint: "Brave-style", run: () => togglePanel("shield-panel", true) },
     { label: "Open VPN", hint: "Built-in", run: () => togglePanel("vpn-panel", true) },
     { label: "Switch Light / Dark Theme", hint: "Appearance", run: () => toggleTheme() },
@@ -984,7 +1072,20 @@
     window.open(t.url, "_blank", "noopener,noreferrer");
     setStatus(`Opened ${t.title} in new tab`);
   });
-  els.downloadBtn.addEventListener("click", () => togglePanel("download-panel"));
+  els.downloadBtn.addEventListener("click", () => download());
+  els.downloadTabBtn.addEventListener("click", () => download());
+  els.startDownloadBtn.addEventListener("click", () => {
+    const url = els.videoUrlInput.value.trim();
+    if (url) download(url);
+  });
+  els.downloadFolderBtn.addEventListener("click", async () => {
+    try {
+      await call("choose_download_folder");
+      await showDownloadFolder();
+    } catch (err) {
+      els.downloadFeedback.textContent = err.message || String(err);
+    }
+  });
   document.querySelectorAll("[data-close]").forEach((btn) => {
     btn.addEventListener("click", () => {
       $(btn.dataset.close).classList.add("hidden");
@@ -1017,19 +1118,6 @@
     for (const u of trackers) if (await call("check_adblock", { url: u })) n++;
     await refreshAdBlockUI();
     setStatus(n > 0 ? `Shields blocked ${n} trackers on page` : "Shields are paused");
-  });
-
-  els.startDownloadBtn.addEventListener("click", async () => {
-    const url = els.videoUrlInput.value.trim();
-    if (!url) return;
-    const quality = els.videoQuality.value;
-    try {
-      await call("start_video_download", { url, quality });
-      renderDownloads(await call("list_downloads"));
-      setStatus(`Queued video download (${quality})`);
-    } catch (err) {
-      setStatus(`Download error: ${err}`);
-    }
   });
 
   els.vpnFile.addEventListener("change", async () => {

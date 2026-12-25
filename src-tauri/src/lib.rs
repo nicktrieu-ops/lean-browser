@@ -1,8 +1,7 @@
 use lean_browser_core::{
     AdBlockStats, Bookmark, BrowserCore, DetectedMedia, DownloadJob, DownloadManager,
-    DownloadQuality, DownloadStatus, HistoryEntry,
+    HistoryEntry,
 };
-use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, RunEvent, State, Url};
@@ -13,6 +12,10 @@ use tauri_plugin_opener::OpenerExt;
 mod page_view;
 use page_view::Bounds;
 mod ads;
+#[cfg_attr(desktop, path = "downloads_desktop.rs")]
+#[cfg_attr(mobile, path = "downloads_mobile.rs")]
+mod downloads;
+use downloads::Downloads;
 #[cfg(target_os = "macos")]
 mod macos_proxy;
 mod vpn;
@@ -25,13 +28,6 @@ fn now_unix() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
-}
-
-fn default_download_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join("Downloads"))
-        .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Downloads")))
-        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 fn build_cosmetic_inject_js(css: &str) -> String {
@@ -186,67 +182,6 @@ fn detect_media(url: String) -> Option<DetectedMedia> {
     DownloadManager::detect_media(&url)
 }
 
-#[cfg(desktop)]
-fn spawn_ytdlp(args: &[String]) -> DownloadStatus {
-    match std::process::Command::new("yt-dlp").args(args).spawn() {
-        Ok(_child) => DownloadStatus::Downloading,
-        Err(err) => DownloadStatus::Failed(format!(
-            "yt-dlp not found or failed to start: {err}. Install yt-dlp + ffmpeg for fast downloads."
-        )),
-    }
-}
-
-/// Android and iOS do not let apps run command line tools such as yt-dlp.
-#[cfg(mobile)]
-fn spawn_ytdlp(_args: &[String]) -> DownloadStatus {
-    DownloadStatus::Failed(
-        "Video downloads use yt-dlp, which only runs on Windows, macOS and Linux.".to_string(),
-    )
-}
-
-#[tauri::command]
-fn start_video_download(
-    state: State<AppState>,
-    vpn: State<Vpn>,
-    url: String,
-    quality: DownloadQuality,
-) -> Result<DownloadJob, String> {
-    let proxy = vpn.route()?;
-    let output_dir = default_download_dir();
-    let (job, mut args) = {
-        let mut core = state.0.lock().unwrap();
-        let job = core.downloader.enqueue(url, output_dir, quality);
-        let args = DownloadManager::build_ytdlp_args(&job);
-        (job, args)
-    };
-
-    if let Some(port) = proxy {
-        // Not SOCKS: yt-dlp hands some videos to ffmpeg, which would ignore it and go around it.
-        args.splice(0..0, ["--proxy".into(), format!("http://127.0.0.1:{port}")]);
-    }
-
-    let job_id = job.id;
-    let status = spawn_ytdlp(&args);
-
-    let mut core = state.0.lock().unwrap();
-    core.downloader.update_status(
-        job_id,
-        status.clone(),
-        if matches!(status, DownloadStatus::Downloading) {
-            5.0
-        } else {
-            0.0
-        },
-    );
-    Ok(core
-        .downloader
-        .jobs()
-        .iter()
-        .find(|j| j.id == job_id)
-        .cloned()
-        .unwrap_or(job))
-}
-
 #[tauri::command]
 fn list_downloads(state: State<AppState>) -> Vec<DownloadJob> {
     let core = state.0.lock().unwrap();
@@ -281,11 +216,14 @@ fn list_history(state: State<AppState>) -> Vec<HistoryEntry> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_browser_view::init());
     builder
         .manage(AppState(Mutex::new(BrowserCore::new())))
         .manage(Vpn::default())
+        .manage(Downloads::default())
         .setup(|app| {
             vpn::restore(app.handle());
             Ok(())
@@ -314,8 +252,12 @@ pub fn run() {
             get_adblock_stats,
             get_cosmetic_css,
             detect_media,
-            start_video_download,
             list_downloads,
+            downloads::download_video,
+            downloads::cancel_download,
+            downloads::show_download,
+            downloads::get_download_folder,
+            downloads::choose_download_folder,
             vpn::import_vpn_profile,
             vpn::remove_vpn_profile,
             vpn::set_vpn_login,
@@ -330,8 +272,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running LeanBrowser")
         .run(|app, event| {
-            if let RunEvent::Resumed = event {
-                vpn::wake(app);
+            match event {
+                RunEvent::Resumed => vpn::wake(app),
+                RunEvent::Exit => downloads::stop_all(app),
+                _ => {}
             }
         });
 }
