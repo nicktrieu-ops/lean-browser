@@ -19,6 +19,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnLayout
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewCompat
@@ -113,7 +114,8 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
             val view = page ?: createPage().also { page = it }
             place(view, args.x, args.y, args.width, args.height)
             setVisible(true)
-            view.loadUrl(args.url)
+            // A new view has no size until Android lays it out, and the page would start at 0 x 0.
+            if (view.width > 0) view.loadUrl(args.url) else view.doOnLayout { view.loadUrl(args.url) }
             invoke.resolve()
         }
     }
