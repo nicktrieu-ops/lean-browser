@@ -6,11 +6,12 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 
 - **`core/` (`lean-browser-core`)** — Pure, portable Rust core ready to be reused on every platform:
   - `adblock.rs`: Fast EasyList / ABP / hosts-file domain & URL-token ad/tracker blocker with allowlists, stats, and cosmetic CSS rules.
-  - `downloader.rs`: Media URL sniffer (`.mp4`, `.m3u8`, `.mpd`, YouTube, Vimeo, TikTok, etc.) + download queue + fast multi-fragment `yt-dlp` command builder (`--concurrent-fragments 8`).
+  - `downloader.rs`: Finds the video in a page + download queue + fast multi-fragment `yt-dlp` command builder (`--concurrent-fragments 8`).
   - `vpn.rs`, `openvpn.rs`: WireGuard `.conf` and OpenVPN `.ovpn` parsers, and the profile manager.
   - `servers.rs`: The list of free VPN servers in `servers/`, and its updates.
   - `store.rs`: Lightweight JSON-backed bookmarks, capped history (500 entries), settings, and omni-bar URL/search resolver.
 - **`tunnel/`** — WireGuard and OpenVPN tunnel that runs inside the app, without admin rights (`boringtun`, an OpenVPN client on `rustls`, and `smoltcp`). See [VPN](#vpn).
+- **`downloads/`** — Runs `yt-dlp` on computers, and gets it and what it needs. See [Video downloads](#video-downloads).
 - **`src-tauri/`** — Thin Tauri v2 shell for desktop and mobile, exposing IPC commands for the UI.
 - **`browser-view/`** — The native web page view for Android (`WebView`, Kotlin) and iOS (`WKWebView`, Swift), where Tauri has no child webviews.
 - **`ui/`** — Zero-framework HTML/CSS/JS chrome (~15 KB) with tabs, omni-bar, Shield popover, Video Downloader drawer, VPN panel, and keyboard shortcuts (`Ctrl/Cmd+T`, `L`, `W`).
@@ -59,6 +60,22 @@ other files, such as `ca.crt`, choose them together with it.
   `tls-crypt-v2`. Not supported: one-time codes and other extra sign-in steps, `tap` devices, static keys, `fragment`,
   proxies, keys locked with a password, Blowfish (`BF-CBC`), compressed data, and servers older than TLS 1.2.
 
+## Video downloads
+
+The download button saves the video in the current tab. The first time it asks for a folder, and then keeps using it
+until you press "Change" in the Video Downloader panel or the folder is gone.
+
+- Before the first download the app gets its tools from GitHub, about 115 MB on a Mac:
+  [yt-dlp](https://github.com/yt-dlp/yt-dlp), which it keeps up to date, [deno](https://github.com/denoland/deno), and
+  [ffmpeg](https://github.com/eugeneware/ffmpeg-static). It checks their SHA-256 sums. On Linux, install `ffmpeg` yourself.
+- Up to 1080p it prefers H.264, which every player opens. "Best" takes the sharpest version, in any format.
+- It does not save copy-protected (DRM) video, live streams that are still going on, or videos that a site only shows
+  after signing in.
+- With the VPN on, downloads and the tools go through it.
+- Phones do not let apps run such tools, so there it only says so.
+
+`DOWNLOAD_TEST=1 cargo test -p lean-browser-downloads` gets the real tools and saves videos from a local web server.
+
 ## Quick start
 
 ### 1. Test the Rust core anywhere
@@ -70,7 +87,6 @@ cargo test
 Prerequisites:
 - Rust + Cargo
 - Tauri CLI: `cargo install tauri-cli --version "^2"`
-- Optional (for fast video downloads): `yt-dlp` and `ffmpeg` on `PATH`
 - Linux only: `sudo apt-get install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
 
 Run in dev mode:

@@ -35,6 +35,10 @@ jobs:
           codesign --verify --deep --strict --verbose=2 /Applications/LeanBrowser.app
       - name: Open a web page in the app
         run: node tests/smoke.mjs /Applications/LeanBrowser.app/Contents/MacOS/lean-browser "{url}"
+      - name: Save videos with the download tools
+        env:
+          DOWNLOAD_TEST: 1
+        run: cargo test --locked -p lean-browser-downloads
       - name: Open a web page through the VPN
         run: |
           brew install openvpn

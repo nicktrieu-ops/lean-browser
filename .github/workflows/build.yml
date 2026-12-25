@@ -21,9 +21,10 @@ jobs:
           go-version-file: tests/wgserver/go.mod
           cache-dependency-path: tests/wgserver/go.sum
       - run: go build -C tests/wgserver -o "$RUNNER_TEMP/wgserver"
-      - run: sudo apt-get update && sudo apt-get install -y openvpn
+      - run: sudo apt-get update && sudo apt-get install -y openvpn ffmpeg
       - run: cargo test --locked --workspace
         env:
+          DOWNLOAD_TEST: 1
           WGSERVER: ${{ runner.temp }}/wgserver
           OVPNSERVER: ${{ github.workspace }}/tests/ovpnserver.mjs
 
@@ -87,6 +88,12 @@ jobs:
             macOS) node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
             Windows) node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
           esac
+
+      - name: Save videos with the download tools
+        if: matrix.smoke && runner.os != 'Linux'
+        env:
+          DOWNLOAD_TEST: 1
+        run: cargo test --locked -p lean-browser-downloads
 
       - name: Update the VPN server list
         if: matrix.smoke
