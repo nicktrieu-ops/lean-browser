@@ -907,6 +907,10 @@
 
   els.vpnImportBtn.addEventListener("click", async () => {
     const config = els.vpnConfigInput.value.trim();
+    if (!config) {
+      els.vpnFeedback.textContent = "Choose the .conf file from your VPN provider first, or paste its text.";
+      return;
+    }
     const name = els.vpnProfileName.value.trim() || "My VPN";
     if (!(await changeVpn("import_vpn_profile", { name, config }, `VPN profile saved: ${name}`))) return;
     els.vpnProfileSelect.value = name;
