@@ -82,7 +82,7 @@
       case "list_downloads":
         return local.downloads;
       case "get_vpn_status":
-        return { state: "Disconnected", active_profile: null, profiles: [], logins: {} };
+        return { state: "Disconnected", active_profile: null, profiles: [], logins: {}, servers: [] };
       case "import_vpn_profile":
       case "remove_vpn_profile":
       case "set_vpn_login":
@@ -182,6 +182,7 @@
     viewError: $("view-error"),
     vpnFeedback: $("vpn-feedback"),
     vpnRemoveBtn: $("vpn-remove-btn"),
+    vpnFreeNote: $("vpn-free-note"),
     vpnFile: $("vpn-file"),
     vpnLogin: $("vpn-login"),
     vpnUsername: $("vpn-username"),
@@ -430,6 +431,8 @@
       }
     }
     syncNativeOverlay();
+    // The server list may have been updated.
+    if (id === "vpn-panel") refreshVpnStatus();
   }
 
   function formatSaved(count) {
@@ -519,7 +522,7 @@
     }
   }
 
-  let vpnStatus = { state: "Disconnected", active_profile: null, profiles: [], logins: {} };
+  let vpnStatus = { state: "Disconnected", active_profile: null, profiles: [], logins: {}, servers: [] };
   let vpnTimer = null;
 
   /** Turns the Rust `VpnState` into its name and what it carries. */
@@ -528,10 +531,50 @@
     return Object.entries(status.state)[0];
   }
 
+  const BEST_SERVER = "Best available server";
+
+  function countryName(code) {
+    try {
+      return new Intl.DisplayNames("en", { type: "region" }).of(code);
+    } catch {
+      return code;
+    }
+  }
+
+  /** "JP 1.2.3.4:443" becomes "Japan, 1.2.3.4". Imported files keep their name. */
+  function vpnLabel(name) {
+    const server = vpnStatus.servers.find((s) => s.name === name);
+    return server && !vpnStatus.profiles.includes(name)
+      ? `${countryName(server.country)}, ${name.slice(3).replace(/:\d+$/, "")}`
+      : name;
+  }
+
+  function vpnOptions(status, chosen) {
+    const option = (name, text = name) => new Option(text, name, false, name === chosen);
+    const group = (label, options) => {
+      const el = document.createElement("optgroup");
+      el.label = label;
+      el.append(...options);
+      return el;
+    };
+    const countries = Map.groupBy
+      ? Map.groupBy(status.servers, (s) => s.country)
+      : status.servers.reduce((map, s) => map.set(s.country, [...(map.get(s.country) || []), s]), new Map());
+    const groups = [...countries]
+      .map(([code, servers]) => [countryName(code), servers])
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([name, servers]) =>
+        group(name, servers.map((s) => option(s.name, `${vpnLabel(s.name)} (${Math.round(s.speed / 1e6)} Mbit/s)`)))
+      );
+    const own = status.profiles.map((name) => option(name));
+    return [option(BEST_SERVER), ...(own.length ? [group("Your files", own)] : []), ...groups];
+  }
+
   function renderVpnStatus(status) {
     if (!status) return;
     const [before] = vpnState(vpnStatus);
-    const profilesChanged = String(status.profiles) !== String(vpnStatus.profiles);
+    const listed = (s) => JSON.stringify([s.profiles, s.servers]);
+    const profilesChanged = listed(status) !== listed(vpnStatus);
     const activeChanged = status.active_profile !== vpnStatus.active_profile;
     vpnStatus = status;
     const [state, info] = vpnState(status);
@@ -540,8 +583,10 @@
     const isConnected = state === "Connected";
     const color = isConnected ? "green" : isOn || state === "Connecting" ? "amber" : "gray";
     const blocked = "Pages stay blocked until the VPN is back or you turn it off.";
+    // With "Best available server", this says which one it turned out to be.
+    const through = status.servers.find((s) => s.name.endsWith(` ${info?.endpoint}`))?.name || status.active_profile;
     const [title, text] = {
-      Connected: ["Connected", `Pages in LeanBrowser go through ${status.active_profile}`],
+      Connected: ["Connected", `Pages in LeanBrowser go through ${vpnLabel(through)}`],
       Connecting: ["Connecting…", isOn ? blocked : "Waiting for the server to answer"],
       Reconnecting: ["Reconnecting…", `The server stopped answering. ${blocked}`],
       Error: ["Not connected", isOn ? `${detail} ${blocked}` : detail],
@@ -556,14 +601,9 @@
     els.vpnStatusText.textContent = title;
     els.vpnSubText.textContent = text;
     els.vpnToggleBtn.textContent = isOn ? "Turn off" : state === "Connecting" ? "Cancel" : "Connect";
-    els.vpnRemoveBtn.disabled = isOn || !status.profiles.length;
-
     if (profilesChanged || activeChanged || !els.vpnProfileSelect.options.length) {
       const chosen = status.active_profile || els.vpnProfileSelect.value;
-      const names = status.profiles.length ? status.profiles : [""];
-      els.vpnProfileSelect.replaceChildren(
-        ...names.map((name) => new Option(name || "No profiles yet", name, false, name === chosen))
-      );
+      els.vpnProfileSelect.replaceChildren(...vpnOptions(status, chosen));
     }
 
     renderVpnLogin(profilesChanged || activeChanged);
@@ -580,6 +620,10 @@
   function renderVpnLogin(reset) {
     const name = els.vpnProfileSelect.value;
     const username = vpnStatus.logins[name];
+    const isOwn = vpnStatus.profiles.includes(name);
+    els.vpnFreeNote.hidden = isOwn;
+    els.vpnRemoveBtn.hidden = !isOwn;
+    els.vpnRemoveBtn.disabled = !!vpnStatus.active_profile;
     els.vpnLogin.hidden = username === undefined;
     els.vpnUsername.disabled = els.vpnPassword.disabled = !!vpnStatus.active_profile;
     els.vpnPassword.placeholder = username ? "Password (saved)" : "Password";
@@ -602,12 +646,12 @@
       }
       if (changed && !(await changeVpn("set_vpn_login", { name, username, password }, "VPN sign-in saved"))) return;
     }
-    if (await changeVpn("connect_vpn", { name }, `VPN connected: ${name}`)) els.vpnPassword.value = "";
+    if (await changeVpn("connect_vpn", { name }, `VPN connected: ${vpnLabel(name)}`)) els.vpnPassword.value = "";
   }
 
   /** Some .ovpn files name other files, such as ca.crt. Puts those that were chosen with it inside. */
   async function readVpnFiles(files) {
-    const main = files.find((f) => /\.(ovpn|conf)$/i.test(f.name)) || files[0];
+    const main = files.find((f) => /\.ovpn$/i.test(f.name)) || files[0];
     let config = await main.text();
     for (const file of files) {
       if (file === main) continue;
@@ -623,7 +667,7 @@
         })
         .join("\n");
     }
-    return [config, main.name.replace(/\.(ovpn|conf)$/i, "")];
+    return [config, main.name.replace(/\.ovpn$/i, "")];
   }
 
   async function refreshVpnStatus() {
@@ -945,11 +989,11 @@
   els.vpnImportBtn.addEventListener("click", async () => {
     const config = els.vpnConfigInput.value.trim();
     if (!config) {
-      els.vpnFeedback.textContent = "Choose the .ovpn or .conf file from your VPN provider first, or paste its text.";
+      els.vpnFeedback.textContent = "Choose the .ovpn file from your VPN provider first, or paste its text.";
       return;
     }
     const name = els.vpnProfileName.value.trim() || "My VPN";
-    if (!(await changeVpn("import_vpn_profile", { name, config }, `VPN profile saved: ${name}`))) return;
+    if (!(await changeVpn("import_vpn_profile", { name, config }, `VPN file saved: ${name}`))) return;
     els.vpnProfileSelect.value = name;
     renderVpnLogin(true);
     els.vpnConfigInput.value = "";
@@ -962,17 +1006,15 @@
 
   els.vpnRemoveBtn.addEventListener("click", () => {
     const name = els.vpnProfileSelect.value;
-    changeVpn("remove_vpn_profile", { name }, `VPN profile removed: ${name}`);
+    changeVpn("remove_vpn_profile", { name }, `VPN file removed: ${name}`);
   });
 
   els.vpnToggleBtn.addEventListener("click", () => {
     const name = els.vpnProfileSelect.value;
     if (vpnStatus.active_profile || vpnState(vpnStatus)[0] === "Connecting") {
       changeVpn("disconnect_vpn", {}, "VPN turned off");
-    } else if (name) {
-      connectVpn(name);
     } else {
-      els.vpnFeedback.textContent = "Add a VPN profile first.";
+      connectVpn(name);
     }
   });
 

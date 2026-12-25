@@ -13,7 +13,7 @@ mod wireguard;
 
 use engine::{Command, Engine};
 use lean_browser_core::VpnProfile;
-use link::Link;
+use link::{Link, Network};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -34,6 +34,7 @@ pub struct Tunnel {
     proxy: SocketAddr,
     up: Arc<AtomicBool>,
     error: Arc<OnceLock<String>>,
+    network: Arc<RwLock<Network>>,
     commands: mpsc::Sender<Command>,
     rebind: Arc<Notify>,
     tasks: [JoinHandle<()>; 2],
@@ -54,11 +55,12 @@ impl Tunnel {
             .map_err(|e| format!("Could not start the local proxy: {e}"))?;
         let proxy = listener.local_addr().map_err(|e| e.to_string())?;
         let rebind = Arc::new(Notify::new());
-        let dialer = socks::Dialer::new(commands.clone(), network);
+        let dialer = socks::Dialer::new(commands.clone(), network.clone());
         Ok(Self {
             proxy,
             up,
             error,
+            network,
             commands,
             rebind: rebind.clone(),
             tasks: [
@@ -71,6 +73,11 @@ impl Tunnel {
     /// Address of the SOCKS5 proxy that leads into the tunnel.
     pub fn proxy(&self) -> SocketAddr {
         self.proxy
+    }
+
+    /// Address of the server in use.
+    pub fn server(&self) -> String {
+        self.network.read().unwrap().server.clone()
     }
 
     /// Whether the server is answering.

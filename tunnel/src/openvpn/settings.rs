@@ -117,6 +117,7 @@ impl Settings {
         let username = token_user.or(login.map(|l| l.username.clone()));
         Ok(Self {
             network: Network {
+                server: String::new(),
                 addresses,
                 dns,
                 allowed,

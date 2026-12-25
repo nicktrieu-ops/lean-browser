@@ -1,6 +1,7 @@
 pub mod adblock;
 pub mod downloader;
 pub mod openvpn;
+pub mod servers;
 pub mod store;
 pub mod vpn;
 
@@ -9,6 +10,7 @@ pub use downloader::{
     DetectedMedia, DownloadJob, DownloadManager, DownloadQuality, DownloadStatus, MediaKind,
 };
 pub use openvpn::{Login, OpenVpnProfile};
+pub use servers::{Server, ServerList, BEST};
 pub use store::{Bookmark, BrowserSettings, BrowserStore, HistoryEntry};
 pub use vpn::{IpNet, VpnManager, VpnProfile, VpnState, VpnStatus, WireGuardProfile};
 

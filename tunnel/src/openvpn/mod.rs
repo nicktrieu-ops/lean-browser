@@ -18,9 +18,12 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
+use tokio::task::JoinSet;
 
 const RETRY: Duration = Duration::from_secs(3);
 const RETRY_AT_MOST: Duration = Duration::from_secs(30);
+/// How long one of several unrelated servers may take before the next one is tried as well.
+const HEAD_START: Duration = Duration::from_secs(2);
 
 type Connecting = Pin<Box<dyn Future<Output = Result<Session, String>> + Send>>;
 
@@ -159,7 +162,11 @@ impl OpenVpn {
 
 fn network(session: &Session) -> Network {
     let settings = session.settings().expect("connected sessions have them");
-    settings.network.clone()
+    let server = session.server().to_string();
+    Network {
+        server,
+        ..settings.network.clone()
+    }
 }
 
 /// Tries the servers in turn. One that refuses this client ends the search, since the others
@@ -174,6 +181,9 @@ async fn try_servers(
             remotes.swap(i, rand::random_range(0..=i));
         }
     }
+    if profile.unrelated_servers && remotes.len() > 1 {
+        return first_to_answer(profile, tls).await;
+    }
     let mut failure = Failure::Lost("The profile has no server".into());
     for remote in remotes {
         let login = profile.login.clone();
@@ -183,4 +193,42 @@ async fn try_servers(
         }
     }
     Err(failure)
+}
+
+/// Tries unrelated servers, a few at a time, until one accepts this client.
+async fn first_to_answer(
+    profile: &Arc<OpenVpnProfile>,
+    tls: &Arc<ClientConfig>,
+) -> Result<Session, Failure> {
+    // Dropping this ends the attempts that are still going.
+    let mut attempts = JoinSet::new();
+    let mut remotes = profile.remotes.iter().cloned();
+    loop {
+        let next = remotes.next();
+        let last = next.is_none();
+        if let Some(remote) = next {
+            let (profile, tls) = (profile.clone(), tls.clone());
+            attempts.spawn(async move {
+                let login = profile.login.clone();
+                Session::connect(profile, &remote, login, tls).await
+            });
+        }
+        let head_start = tokio::time::sleep(HEAD_START);
+        tokio::pin!(head_start);
+        loop {
+            tokio::select! {
+                done = attempts.join_next() => match done {
+                    Some(Ok(Ok(session))) => return Ok(session),
+                    None if last => {
+                        let why = "None of the servers answered. Check that this network allows VPNs.";
+                        return Err(Failure::Lost(why.into()));
+                    }
+                    // This one is out. Have the next one take its place right away.
+                    _ if !last => break,
+                    _ => {}
+                },
+                () = &mut head_start, if !last => break,
+            }
+        }
+    }
 }

@@ -147,6 +147,7 @@ pub struct Session {
     login: Option<Login>,
     transport: Transport,
     tcp: bool,
+    server: String,
     wrap: Wrap,
     id: [u8; 8],
     server_id: Option<[u8; 8]>,
@@ -166,6 +167,11 @@ pub struct Session {
 }
 
 impl Session {
+    /// Address of the server.
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
     /// Returns once the server has accepted this client.
     pub async fn connect(
         profile: Arc<OpenVpnProfile>,
@@ -191,6 +197,7 @@ impl Session {
             login,
             transport,
             tcp: remote.tcp,
+            server: remote.to_string(),
             wrap,
             id: rand::random(),
             server_id: None,

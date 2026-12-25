@@ -58,7 +58,7 @@ async fn connect(config: &str, password: Option<&str>) -> Result<Tunnel, String>
         };
         vpn.set_login("test", login);
     }
-    Tunnel::start(vpn.profile("test").unwrap(), 0).await
+    Tunnel::start(&vpn.profile("test").unwrap(), 0).await
 }
 
 fn address(port: u16) -> String {
@@ -242,4 +242,31 @@ async fn reports_a_server_that_does_not_answer() {
     let gone = server.config.replace("127.0.0.1 21010", "127.0.0.1 21009");
     let error = connect(&gone, Some("x")).await.err().unwrap();
     assert!(error.contains("Could not reach"), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finds_a_server_that_works_among_unrelated_ones() {
+    let Some(server) = start_server("crypt", 21012).await else {
+        return;
+    };
+    // The first accepts connections but stays silent, the second is closed.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let dead = format!("remote 127.0.0.1 {port} tcp\nremote 127.0.0.1 1 tcp\n");
+    let mut profile = VpnProfile::parse("test", &(dead + &server.config)).unwrap();
+    let VpnProfile::OpenVpn(openvpn) = &mut profile else {
+        unreachable!()
+    };
+    openvpn.unrelated_servers = true;
+    let tunnel = timeout(Duration::from_secs(8), Tunnel::start(&profile, 0));
+    let tunnel = tunnel.await.unwrap().unwrap();
+    assert_eq!(tunnel.server(), "127.0.0.1:21012");
+    carry_traffic(&tunnel, 1_000_000).await;
+}
+
+/// The files of VPN Gate share a client certificate in an old form.
+#[test]
+fn accepts_the_servers_that_come_with_the_app() {
+    let profile = VpnManager::new().profile(lean_browser_core::BEST).unwrap();
+    lean_browser_tunnel::check(&profile).unwrap();
 }

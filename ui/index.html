@@ -315,7 +315,7 @@
           </div>
           <p class="hint" id="vpn-feedback" role="status"></p>
           <div class="panel-section">
-            <label class="field-label" for="vpn-profile-select">Profile</label>
+            <label class="field-label" for="vpn-profile-select">Server</label>
             <select id="vpn-profile-select" class="select-input full"></select>
             <div id="vpn-login" hidden>
               <label class="field-label" for="vpn-username">Sign-in from your VPN provider</label>
@@ -323,15 +323,16 @@
               <input id="vpn-password" class="text-input" type="password" autocomplete="off" aria-label="Password" />
               <p class="hint">Some providers use a separate OpenVPN username and password. Look for it in your account.</p>
             </div>
-            <button class="secondary-btn full" id="vpn-remove-btn">Remove profile</button>
+            <p class="hint" id="vpn-free-note">Free servers run by volunteers. Whoever runs one can see which sites you visit, and may keep records. The list updates itself every week.</p>
+            <button class="secondary-btn full" id="vpn-remove-btn">Remove this file</button>
             <p class="hint">Covers the pages and video downloads in LeanBrowser, not your other apps.</p>
           </div>
           <div class="panel-section">
-            <label class="field-label" for="vpn-config-input">Add an .ovpn or .conf file</label>
-            <input id="vpn-file" class="text-input" type="file" multiple aria-label="Choose the .ovpn or .conf file" />
-            <input id="vpn-profile-name" class="text-input" type="text" placeholder="Profile name" />
+            <label class="field-label" for="vpn-config-input">Add your own .ovpn file</label>
+            <input id="vpn-file" class="text-input" type="file" multiple aria-label="Choose the .ovpn file" />
+            <input id="vpn-profile-name" class="text-input" type="text" placeholder="Name" />
             <textarea id="vpn-config-input" class="textarea-input" rows="4" placeholder="Or paste the text of the file here"></textarea>
-            <button class="secondary-btn full" id="vpn-import-btn">Save profile</button>
+            <button class="secondary-btn full" id="vpn-import-btn">Save</button>
           </div>
         </aside>
 

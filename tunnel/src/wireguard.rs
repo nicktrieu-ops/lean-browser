@@ -74,6 +74,7 @@ impl WireGuard {
                 )
             })?;
         let network = Network {
+            server: profile.endpoint.clone(),
             addresses: profile.addresses.clone(),
             dns: profile.dns.clone(),
             allowed: profile.allowed_ips.clone(),

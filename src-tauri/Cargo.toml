@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 lean-browser-core = { path = "../core" }
 lean-browser-tunnel = { path = "../tunnel" }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 tokio = { version = "1", features = ["macros", "sync", "time"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -1,4 +1,5 @@
 use crate::openvpn::{parse_openvpn_config, Login, OpenVpnProfile};
+use crate::servers::{Server, ServerList};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -135,6 +136,10 @@ impl VpnProfile {
         matches!(self, Self::OpenVpn(p) if p.asks_login)
     }
 
+    pub fn is_wireguard(&self) -> bool {
+        matches!(self, Self::WireGuard(_))
+    }
+
     pub fn login(&self) -> Option<&Login> {
         match self {
             Self::OpenVpn(p) => p.login.as_ref(),
@@ -151,6 +156,8 @@ pub struct VpnStatus {
     pub profiles: Vec<String>,
     /// The profiles that need a username and password, with the saved username or "".
     pub logins: BTreeMap<String, String>,
+    /// The servers that come with the app, best first.
+    pub servers: Vec<Server>,
 }
 
 /// The imported profiles, and the state of the tunnel as reported by the shell that runs it.
@@ -158,6 +165,7 @@ pub struct VpnStatus {
 pub struct VpnManager {
     state: VpnState,
     profiles: Vec<VpnProfile>,
+    pub servers: ServerList,
 }
 
 impl VpnManager {
@@ -185,8 +193,13 @@ impl VpnManager {
         self.profiles.retain(|p| p.name() != name);
     }
 
-    pub fn profile(&self, name: &str) -> Option<&VpnProfile> {
-        self.profiles.iter().find(|p| p.name() == name)
+    /// An imported profile, or one of the servers that come with the app.
+    pub fn profile(&self, name: &str) -> Option<VpnProfile> {
+        let imported = self.profiles.iter().find(|p| p.name() == name).cloned();
+        imported.or_else(|| {
+            let profile = self.servers.profile(name)?;
+            Some(VpnProfile::OpenVpn(Box::new(profile)))
+        })
     }
 
     pub fn profiles(&self) -> &[VpnProfile] {
@@ -211,6 +224,7 @@ impl VpnManager {
                     (p.name().into(), username.unwrap_or_default())
                 })
                 .collect(),
+            servers: self.servers.servers().to_vec(),
         }
     }
 }

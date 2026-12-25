@@ -17,6 +17,8 @@ const UDP_BUFFER: usize = 4 * 1024 * 1024;
 /// How to use the network behind the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Network {
+    /// Address of the server that leads there.
+    pub server: String,
     pub addresses: Vec<IpNet>,
     pub dns: Vec<IpAddr>,
     /// The addresses that can be reached through the server.

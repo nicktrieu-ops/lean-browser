@@ -10,7 +10,11 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{
     CertificateDer, CertificateRevocationListDer, PrivateKeyDer, ServerName, TrustAnchor, UnixTime,
 };
-use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, OtherError, SignatureScheme};
+use rustls::sign::{CertifiedKey, SingleCertAndKey};
+use rustls::{
+    CertificateError, ClientConfig, DigitallySignedStruct, InconsistentKeys, OtherError,
+    SignatureScheme,
+};
 use sha1::Sha1;
 use std::sync::Arc;
 use webpki::{anchor_from_trusted_cert, EndEntityCert, KeyUsage};
@@ -19,7 +23,8 @@ use webpki::{anchor_from_trusted_cert, EndEntityCert, KeyUsage};
 const SERVER_AUTH: &[u8] = &[43, 6, 1, 5, 5, 7, 3, 1];
 
 pub fn client_config(profile: &OpenVpnProfile) -> Result<Arc<ClientConfig>, String> {
-    let anchors: Vec<_> = certificates("ca", &profile.ca)?
+    let own = certificates("ca", &profile.ca)?;
+    let anchors: Vec<_> = own
         .iter()
         .map(|cert| anchor_from_trusted_cert(cert).map(|a| a.to_owned()))
         .collect::<Result<_, _>>()
@@ -36,13 +41,14 @@ pub fn client_config(profile: &OpenVpnProfile) -> Result<Arc<ClientConfig>, Stri
     #[allow(deprecated)]
     let provider = Arc::new(ring::default_provider());
     let verifier = Verifier {
+        own,
         anchors,
         revoked,
         require_server_cert: profile.require_server_cert,
         name: profile.server_name.clone(),
         provider: provider.clone(),
     };
-    let config = ClientConfig::builder_with_provider(provider)
+    let config = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?
         .dangerous()
@@ -57,9 +63,19 @@ pub fn client_config(profile: &OpenVpnProfile) -> Result<Arc<ClientConfig>, Stri
             }
             let key = PrivateKeyDer::from_pem_slice(key.as_bytes())
                 .map_err(|_| "The <key> in this profile is not readable")?;
-            config
-                .with_client_auth_cert(certificates("cert", cert)?, key)
-                .map_err(|e| format!("The <cert> and <key> in this profile are not usable: {e}"))?
+            let unusable = |e| format!("The <cert> and <key> in this profile are not usable: {e}");
+            let key = provider
+                .key_provider
+                .load_private_key(key)
+                .map_err(unusable)?;
+            // The certificate is for the server to judge. Some, such as VPN Gate's, are too old in
+            // form for rustls to read, so only a clear mismatch counts here.
+            let pair = CertifiedKey::new(certificates("cert", cert)?, key);
+            let mismatch = rustls::Error::InconsistentKeys(InconsistentKeys::KeyMismatch);
+            if pair.keys_match() == Err(mismatch.clone()) {
+                return Err(unusable(mismatch));
+            }
+            config.with_client_cert_resolver(Arc::new(SingleCertAndKey::from(pair)))
         }
         None => config.with_no_client_auth(),
     };
@@ -81,6 +97,8 @@ fn certificates(tag: &str, pem: &str) -> Result<Vec<CertificateDer<'static>>, St
 /// host name, unless the profile asks for more.
 #[derive(Debug)]
 struct Verifier {
+    /// The certificates in the profile's `<ca>`, and the same ones in the form that checks need.
+    own: Vec<CertificateDer<'static>>,
     anchors: Vec<TrustAnchor<'static>>,
     revoked: Vec<Vec<u8>>,
     require_server_cert: bool,
@@ -107,23 +125,27 @@ impl ServerCertVerifier for Verifier {
         } else {
             KeyUsage::server_auth()
         };
-        let path = cert
-            .verify_for_usage(
-                self.provider.signature_verification_algorithms.all,
-                &self.anchors,
-                intermediates,
-                now,
-                usage,
-                None,
-                None,
-            )
-            .map_err(|e| reject(e.to_string()))?;
         let is_revoked = |serial: &[u8]| self.revoked.iter().any(|r| r == serial);
-        if is_revoked(cert.serial())
-            || path
+        let mut revoked = is_revoked(cert.serial());
+        // A SoftEther server signs its own certificate, and that is then the <ca> as well.
+        let is_own = !self.require_server_cert && self.own.iter().any(|own| own == end_entity);
+        if !is_own {
+            let path = cert
+                .verify_for_usage(
+                    self.provider.signature_verification_algorithms.all,
+                    &self.anchors,
+                    intermediates,
+                    now,
+                    usage,
+                    None,
+                    None,
+                )
+                .map_err(|e| reject(e.to_string()))?;
+            revoked |= path
                 .intermediate_certificates()
-                .any(|c| is_revoked(c.serial()))
-        {
+                .any(|c| is_revoked(c.serial()));
+        }
+        if revoked {
             return Err(reject("it has been withdrawn".into()));
         }
         if let Some(wanted) = &self.name {
