@@ -1,0 +1,41 @@
+name: Apple Silicon trial
+on:
+  push:
+    branches: [claude/project-thread-779aj7]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  launch:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1e3d650f8d8950dda19a80816112d4cacb645415
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-aarch64-apple-darwin
+          run-id: 51817312604
+          github-token: ${{ github.token }}
+      - name: Install the app from the disk image
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" ./*_aarch64.dmg
+          cp -R "$RUNNER_TEMP/dmg/LeanBrowser.app" /Applications/
+          codesign --verify --deep --strict --verbose=2 /Applications/LeanBrowser.app
+      - name: Open a web page in the app
+        run: node tests/smoke.mjs /Applications/LeanBrowser.app/Contents/MacOS/lean-browser "{url}"
+      - name: Save videos with the download tools
+        env:
+          DOWNLOAD_TEST: 1
+        run: cargo test --locked -p lean-browser-downloads
+      - name: Open a web page through the VPN
+        run: |
+          brew install openvpn
+          export SMOKE_VPN=tests/ovpnserver.mjs
+          export SMOKE_VPN_FILE="$HOME/Library/Application Support/dev.leanbrowser.app/vpn.json"
+          node tests/smoke.mjs /Applications/LeanBrowser.app/Contents/MacOS/lean-browser "{url}"
