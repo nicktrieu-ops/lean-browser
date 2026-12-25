@@ -905,6 +905,11 @@ kbd {
   .panel-header .icon-btn { width: 36px; height: 36px; }
 }
 
+/* Phones with the keyboard open: no ad beside what is being typed. */
+@media (max-width: 640px) and (max-height: 540px) {
+  .ad-strip { display: none; }
+}
+
 /* Phones held sideways: spend the little height there is on the page. */
 @media (max-height: 480px) {
   .bookmarks-bar, .ad-strip, .status-bar { display: none; }
