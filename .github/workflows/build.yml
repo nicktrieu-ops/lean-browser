@@ -270,7 +270,7 @@ jobs:
       - name: Build for the simulator
         run: |
           cargo tauri ios build --ci --no-sign --target x86_64
-          mv "$(find src-tauri/gen/apple/build -name LeanBrowser.app -path '*sim*' | head -1)" "$RUNNER_TEMP/"
+          mv src-tauri/gen/apple/build/x86_64/LeanBrowser.app "$RUNNER_TEMP/"
 
       - name: Open a web page in the app
         env:
