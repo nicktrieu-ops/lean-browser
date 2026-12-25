@@ -45,3 +45,9 @@ jobs:
           go build -C tests/wgserver -o "$SMOKE_VPN"
           export SMOKE_VPN_FILE="$HOME/Library/Application Support/dev.leanbrowser.app/vpn.json"
           node tests/smoke.mjs /Applications/LeanBrowser.app/Contents/MacOS/lean-browser "{url}"
+      - name: Open a web page through OpenVPN
+        run: |
+          brew install openvpn
+          export SMOKE_VPN=tests/ovpnserver.mjs
+          export SMOKE_VPN_FILE="$HOME/Library/Application Support/dev.leanbrowser.app/vpn.json"
+          node tests/smoke.mjs /Applications/LeanBrowser.app/Contents/MacOS/lean-browser "{url}"

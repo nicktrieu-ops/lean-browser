@@ -5,7 +5,7 @@
 //! servers. Only turning it off makes them load directly again.
 
 use crate::{page_view, AppState};
-use lean_browser_core::{VpnState, VpnStatus};
+use lean_browser_core::{Login, VpnProfile, VpnState, VpnStatus};
 use lean_browser_tunnel::Tunnel;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -35,6 +35,9 @@ pub struct Vpn {
 struct Saved {
     active: Option<String>,
     profiles: BTreeMap<String, String>,
+    /// Usernames and passwords, for the profiles that need them.
+    #[serde(default)]
+    logins: BTreeMap<String, (String, String)>,
 }
 
 impl Vpn {
@@ -86,7 +89,12 @@ pub fn restore(app: &AppHandle) {
         let state = app.state::<AppState>();
         let mut core = state.0.lock().unwrap();
         for (name, config) in &saved.profiles {
-            let _ = core.vpn.import_config(name, config);
+            if let Ok(profile) = VpnProfile::parse(name, config) {
+                core.vpn.add(profile);
+            }
+        }
+        for (name, (username, password)) in saved.logins {
+            core.vpn.set_login(&name, Login { username, password });
         }
     }
     let Some(name) = saved.active else { return };
@@ -128,8 +136,25 @@ pub fn import_vpn_profile(
     name: String,
     config: String,
 ) -> Result<VpnStatus, String> {
+    let profile = VpnProfile::parse(name, &config)?;
+    lean_browser_tunnel::check(&profile)?;
     let state = app.state::<AppState>();
-    state.0.lock().unwrap().vpn.import_config(name, &config)?;
+    state.0.lock().unwrap().vpn.add(profile);
+    save(&app)?;
+    Ok(status(&app))
+}
+
+/// Saves the username and password for a profile.
+#[tauri::command]
+pub fn set_vpn_login(
+    app: AppHandle,
+    name: String,
+    username: String,
+    password: String,
+) -> Result<VpnStatus, String> {
+    let state = app.state::<AppState>();
+    let login = Login { username, password };
+    state.0.lock().unwrap().vpn.set_login(&name, login);
     save(&app)?;
     Ok(status(&app))
 }
@@ -188,18 +213,20 @@ fn set_state(app: &AppHandle, state: VpnState) {
 fn status(app: &AppHandle) -> VpnStatus {
     let vpn = app.state::<Vpn>();
     let active = vpn.active.lock().unwrap().clone();
-    let up = vpn.tunnel.lock().unwrap().as_ref().map(|t| t.is_up());
+    let tunnel = vpn.tunnel.lock().unwrap().clone();
     let state = app.state::<AppState>();
     let core = state.0.lock().unwrap();
     let mut status = core.vpn.status();
-    if let (Some(name), Some(up)) = (&active, up) {
-        status.state = if up {
+    if let (Some(name), Some(tunnel)) = (&active, tunnel) {
+        status.state = if let Some(error) = tunnel.error() {
+            VpnState::Error(error.into())
+        } else if tunnel.is_up() {
             VpnState::Connected {
                 server_name: name.clone(),
                 endpoint: core
                     .vpn
                     .profile(name)
-                    .map(|p| p.endpoint.clone())
+                    .map(|p| p.endpoint())
                     .unwrap_or_default(),
             }
         } else {
@@ -218,19 +245,19 @@ fn file(app: &AppHandle) -> PathBuf {
 }
 
 fn save(app: &AppHandle) -> Result<(), String> {
-    let saved = Saved {
-        active: app.state::<Vpn>().active.lock().unwrap().clone(),
-        profiles: app
-            .state::<AppState>()
-            .0
-            .lock()
-            .unwrap()
-            .vpn
-            .profiles()
-            .iter()
-            .map(|p| (p.name.clone(), p.raw_config.clone()))
-            .collect(),
+    let active = app.state::<Vpn>().active.lock().unwrap().clone();
+    let mut saved = Saved {
+        active,
+        ..Saved::default()
     };
+    for profile in app.state::<AppState>().0.lock().unwrap().vpn.profiles() {
+        let name = profile.name().to_string();
+        if let Some(login) = profile.login() {
+            let login = (login.username.clone(), login.password.clone());
+            saved.logins.insert(name.clone(), login);
+        }
+        saved.profiles.insert(name, profile.raw_config().into());
+    }
     let json = serde_json::to_vec_pretty(&saved).map_err(|e| e.to_string())?;
     write_private(&file(app), &json).map_err(|e| format!("Could not save the VPN profiles: {e}"))
 }

@@ -1,5 +1,6 @@
 pub mod adblock;
 pub mod downloader;
+pub mod openvpn;
 pub mod store;
 pub mod vpn;
 
@@ -7,8 +8,9 @@ pub use adblock::{AdBlockStats, AdBlocker};
 pub use downloader::{
     DetectedMedia, DownloadJob, DownloadManager, DownloadQuality, DownloadStatus, MediaKind,
 };
+pub use openvpn::{Login, OpenVpnProfile};
 pub use store::{Bookmark, BrowserSettings, BrowserStore, HistoryEntry};
-pub use vpn::{IpNet, VpnManager, VpnState, VpnStatus, WireGuardProfile};
+pub use vpn::{IpNet, VpnManager, VpnProfile, VpnState, VpnStatus, WireGuardProfile};
 
 /// Unified browser state owned by desktop (Tauri) and future mobile (FFI) shells.
 #[derive(Debug, Default)]

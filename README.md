@@ -7,12 +7,12 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 - **`core/` (`lean-browser-core`)** — Pure, portable Rust core ready to be reused on every platform:
   - `adblock.rs`: Fast EasyList / ABP / hosts-file domain & URL-token ad/tracker blocker with allowlists, stats, and cosmetic CSS rules.
   - `downloader.rs`: Media URL sniffer (`.mp4`, `.m3u8`, `.mpd`, YouTube, Vimeo, TikTok, etc.) + download queue + fast multi-fragment `yt-dlp` command builder (`--concurrent-fragments 8`).
-  - `vpn.rs`: WireGuard `.conf` parser, validator and profile manager.
+  - `vpn.rs`, `openvpn.rs`: WireGuard `.conf` and OpenVPN `.ovpn` parsers, and the profile manager.
   - `store.rs`: Lightweight JSON-backed bookmarks, capped history (500 entries), settings, and omni-bar URL/search resolver.
-- **`tunnel/`** — WireGuard tunnel that runs inside the app, without admin rights (`boringtun` + `smoltcp`). See [VPN](#vpn).
+- **`tunnel/`** — WireGuard and OpenVPN tunnel that runs inside the app, without admin rights (`boringtun`, an OpenVPN client on `rustls`, and `smoltcp`). See [VPN](#vpn).
 - **`src-tauri/`** — Thin Tauri v2 shell for desktop and mobile, exposing IPC commands for the UI.
 - **`browser-view/`** — The native web page view for Android (`WebView`, Kotlin) and iOS (`WKWebView`, Swift), where Tauri has no child webviews.
-- **`ui/`** — Zero-framework HTML/CSS/JS chrome (~15 KB) with tabs, omni-bar, Shield popover, Video Downloader drawer, WireGuard VPN panel, and keyboard shortcuts (`Ctrl/Cmd+T`, `L`, `W`).
+- **`ui/`** — Zero-framework HTML/CSS/JS chrome (~15 KB) with tabs, omni-bar, Shield popover, Video Downloader drawer, VPN panel, and keyboard shortcuts (`Ctrl/Cmd+T`, `L`, `W`).
 
 ## Platforms
 
@@ -31,18 +31,24 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 - **Video downloads** use `yt-dlp`, so they only work on desktop.
 
 ## VPN
-Bring a WireGuard `.conf` from a VPN provider or your own server, add it in the VPN panel and press Connect.
+Bring an OpenVPN `.ovpn` or WireGuard `.conf` from a VPN provider or your own server, add it in the VPN panel and press
+Connect. If an `.ovpn` file names other files, such as `ca.crt`, choose them together with it.
 
 - It covers the pages and video downloads in LeanBrowser, not other apps. "Open in system browser" goes outside it.
-- Name lookups go through the tunnel too, to the `DNS` server in the config, or 1.1.1.1 if there is none.
+- Name lookups go through the tunnel too, to the DNS server from the config or the OpenVPN server, or 1.1.1.1 if there
+  is none.
 - While the VPN is on and the server cannot be reached, pages do not load. They only load directly again once you turn
   the VPN off. If it was on when the app closed, it is on at the next launch.
 - WebRTC (video calls in a page) is switched off while the VPN is on, because it goes around proxies.
 - It needs macOS 14 or iOS 17, or later. On Android it needs an up-to-date Android System WebView.
 - On Windows and Linux, pages opened with the VPN on keep their own cookies, so you sign in to sites separately.
-- Profiles, including their private keys, are kept in `vpn.json` in the app's data folder, readable only by your user
+- Profiles, including their private keys, usernames and passwords, are kept in `vpn.json` in the app's data folder, readable only by your user
   account on macOS and Linux.
-- Configs with more than one `[Peer]` are not supported.
+- If the server only routes some addresses, such as those of an office, the others do not load while the VPN is on.
+- WireGuard configs with more than one `[Peer]` are not supported.
+- OpenVPN works over UDP and TCP, with AES-GCM, ChaCha20-Poly1305 or AES-CBC, `tls-auth`, `tls-crypt` and
+  `tls-crypt-v2`. Not supported: one-time codes and other extra sign-in steps, `tap` devices, static keys, `fragment`,
+  proxies, keys locked with a password, Blowfish (`BF-CBC`), compressed data, and servers older than TLS 1.2.
 
 ## Quick start
 
@@ -84,6 +90,11 @@ The tunnel is tested against a separate WireGuard server, `tests/wgserver`, whic
 ```bash
 go build -C tests/wgserver -o /tmp/wgserver
 WGSERVER=/tmp/wgserver cargo test -p lean-browser-tunnel
+```
+
+With `openvpn` installed, on Linux or macOS, it also runs against the real OpenVPN server (needs admin rights):
+```bash
+OVPNSERVER=$PWD/tests/ovpnserver.mjs WGSERVER=/tmp/wgserver cargo test -p lean-browser-tunnel
 ```
 
 ## Roadmap

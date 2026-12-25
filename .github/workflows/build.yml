@@ -21,9 +21,11 @@ jobs:
           go-version-file: tests/wgserver/go.mod
           cache-dependency-path: tests/wgserver/go.sum
       - run: go build -C tests/wgserver -o "$RUNNER_TEMP/wgserver"
+      - run: sudo apt-get update && sudo apt-get install -y openvpn
       - run: cargo test --locked --workspace
         env:
           WGSERVER: ${{ runner.temp }}/wgserver
+          OVPNSERVER: ${{ github.workspace }}/tests/ovpnserver.mjs
 
   desktop:
     name: ${{ matrix.name }}
@@ -103,6 +105,23 @@ jobs:
             Linux) xvfb-run -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}" ;;
             macOS) node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
             Windows) node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
+          esac
+
+      - name: Open a web page through OpenVPN
+        if: matrix.smoke && runner.os != 'Windows'
+        env:
+          SMOKE_VPN: tests/ovpnserver.mjs
+          SMOKE_SCREENSHOT: ${{ runner.os == 'Linux' && 'import -window root screenshot-openvpn.png' || 'screencapture -x screenshot-openvpn.png' }}
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get install -y openvpn
+              export SMOKE_VPN_FILE="$HOME/.local/share/dev.leanbrowser.app/vpn.json"
+              xvfb-run -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}" ;;
+            macOS)
+              brew install openvpn
+              export SMOKE_VPN_FILE="$HOME/Library/Application Support/dev.leanbrowser.app/vpn.json"
+              node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
           esac
 
       - name: Collect installers

@@ -1,5 +1,7 @@
+use crate::openvpn::{parse_openvpn_config, Login, OpenVpnProfile};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::net::IpAddr;
 
@@ -31,7 +33,11 @@ impl IpNet {
             Some((addr, prefix)) => (addr.parse().ok()?, Some(prefix.parse().ok()?)),
             None => (text.parse().ok()?, None),
         };
-        let max = if matches!(addr, IpAddr::V4(_)) { 32 } else { 128 };
+        let max = if matches!(addr, IpAddr::V4(_)) {
+            32
+        } else {
+            128
+        };
         let prefix = prefix.unwrap_or(max);
         (prefix <= max).then_some(Self { addr, prefix })
     }
@@ -78,19 +84,80 @@ impl fmt::Debug for WireGuardProfile {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum VpnProfile {
+    WireGuard(Box<WireGuardProfile>),
+    OpenVpn(Box<OpenVpnProfile>),
+}
+
+impl VpnProfile {
+    /// Reads a WireGuard `.conf` or an OpenVPN `.ovpn` file, whichever it turns out to be.
+    pub fn parse(name: impl Into<String>, raw: &str) -> Result<Self, String> {
+        let mut lines = raw.lines().map(|l| l.trim().to_ascii_lowercase());
+        if lines.any(|l| l == "[interface]" || l == "[peer]") {
+            return parse_wireguard_config(name, raw).map(|p| Self::WireGuard(Box::new(p)));
+        }
+        let mut words = raw.lines().filter_map(|l| l.split_whitespace().next());
+        if words.any(|w| ["client", "remote", "<ca>", "tls-client"].contains(&w)) {
+            return parse_openvpn_config(name, raw).map(|p| Self::OpenVpn(Box::new(p)));
+        }
+        Err("This is neither a WireGuard .conf nor an OpenVPN .ovpn file".into())
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Self::WireGuard(p) => &p.name,
+            Self::OpenVpn(p) => &p.name,
+        }
+    }
+
+    pub fn raw_config(&self) -> &str {
+        match self {
+            Self::WireGuard(p) => &p.raw_config,
+            Self::OpenVpn(p) => &p.raw_config,
+        }
+    }
+
+    /// The server, or the first of them.
+    pub fn endpoint(&self) -> String {
+        match self {
+            Self::WireGuard(p) => p.endpoint.clone(),
+            Self::OpenVpn(p) => p
+                .remotes
+                .first()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Whether the server wants a username and password.
+    pub fn asks_login(&self) -> bool {
+        matches!(self, Self::OpenVpn(p) if p.asks_login)
+    }
+
+    pub fn login(&self) -> Option<&Login> {
+        match self {
+            Self::OpenVpn(p) => p.login.as_ref(),
+            Self::WireGuard(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VpnStatus {
     pub state: VpnState,
     /// The profile that pages go through, set while the VPN is on. Filled in by the shell.
     pub active_profile: Option<String>,
     pub profiles: Vec<String>,
+    /// The profiles that need a username and password, with the saved username or "".
+    pub logins: BTreeMap<String, String>,
 }
 
 /// The imported profiles, and the state of the tunnel as reported by the shell that runs it.
 #[derive(Debug, Default)]
 pub struct VpnManager {
     state: VpnState,
-    profiles: Vec<WireGuardProfile>,
+    profiles: Vec<VpnProfile>,
 }
 
 impl VpnManager {
@@ -98,27 +165,31 @@ impl VpnManager {
         Self::default()
     }
 
-    /// Parses and validates a WireGuard `.conf` profile (Mullvad, Proton, self-hosted, etc.).
-    pub fn import_config(
-        &mut self,
-        name: impl Into<String>,
-        raw_config: &str,
-    ) -> Result<(), String> {
-        let profile = parse_wireguard_config(name, raw_config)?;
-        self.remove(&profile.name);
+    /// Adds a profile, in place of one with the same name.
+    pub fn add(&mut self, profile: VpnProfile) {
+        self.remove(profile.name());
         self.profiles.push(profile);
-        Ok(())
+    }
+
+    pub fn set_login(&mut self, name: &str, login: Login) {
+        for profile in &mut self.profiles {
+            if let VpnProfile::OpenVpn(profile) = profile {
+                if profile.name == name {
+                    profile.login = Some(login.clone());
+                }
+            }
+        }
     }
 
     pub fn remove(&mut self, name: &str) {
-        self.profiles.retain(|p| p.name != name);
+        self.profiles.retain(|p| p.name() != name);
     }
 
-    pub fn profile(&self, name: &str) -> Option<&WireGuardProfile> {
-        self.profiles.iter().find(|p| p.name == name)
+    pub fn profile(&self, name: &str) -> Option<&VpnProfile> {
+        self.profiles.iter().find(|p| p.name() == name)
     }
 
-    pub fn profiles(&self) -> &[WireGuardProfile] {
+    pub fn profiles(&self) -> &[VpnProfile] {
         &self.profiles
     }
 
@@ -130,7 +201,16 @@ impl VpnManager {
         VpnStatus {
             state: self.state.clone(),
             active_profile: None,
-            profiles: self.profiles.iter().map(|p| p.name.clone()).collect(),
+            profiles: self.profiles.iter().map(|p| p.name().into()).collect(),
+            logins: self
+                .profiles
+                .iter()
+                .filter(|p| p.asks_login())
+                .map(|p| {
+                    let username = p.login().map(|l| l.username.clone());
+                    (p.name().into(), username.unwrap_or_default())
+                })
+                .collect(),
         }
     }
 }
@@ -200,9 +280,10 @@ pub fn parse_wireguard_config(
                 addresses.extend(parse_list("Address", val, IpNet::parse)?)
             }
             // Entries that are not addresses are search domains, which a browser has no use for.
-            ("[interface]", "dns") => {
-                dns.extend(val.split(',').filter_map(|s| s.trim().parse::<IpAddr>().ok()))
-            }
+            ("[interface]", "dns") => dns.extend(
+                val.split(',')
+                    .filter_map(|s| s.trim().parse::<IpAddr>().ok()),
+            ),
             ("[interface]", "mtu") => mtu = val.parse().ok(),
             ("[peer]", "publickey") => public_key = Some(parse_key("PublicKey", val)?),
             ("[peer]", "presharedkey") => preshared_key = Some(parse_key("PresharedKey", val)?),
@@ -274,12 +355,31 @@ PersistentKeepalive = 25
     #[test]
     fn importing_never_reports_a_connection() {
         let mut vpn = VpnManager::new();
-        vpn.import_config("Singapore", SAMPLE_WG).unwrap();
-        vpn.import_config("Singapore", SAMPLE_WG).unwrap();
+        for _ in 0..2 {
+            vpn.add(VpnProfile::parse("Singapore", SAMPLE_WG).unwrap());
+        }
         assert_eq!(vpn.status().profiles, ["Singapore"]);
         assert_eq!(vpn.status().state, VpnState::Disconnected);
         vpn.remove("Singapore");
         assert!(vpn.status().profiles.is_empty());
+    }
+
+    #[test]
+    fn recognizes_the_kind_of_file() {
+        let ovpn = "client\nremote a.example\nauth-user-pass\n<ca>\nx\n</ca>\n";
+        let profile = VpnProfile::parse("A", ovpn).unwrap();
+        assert_eq!(profile.endpoint(), "a.example:1194");
+        let mut vpn = VpnManager::new();
+        vpn.add(profile);
+        assert_eq!(vpn.status().logins["A"], "");
+        let login = Login {
+            username: "me".into(),
+            password: "secret".into(),
+        };
+        vpn.set_login("A", login);
+        assert_eq!(vpn.status().logins["A"], "me");
+        assert!(!format!("{vpn:?}").contains("secret"));
+        assert!(VpnProfile::parse("B", "hello").is_err());
     }
 
     #[test]

@@ -82,9 +82,10 @@
       case "list_downloads":
         return local.downloads;
       case "get_vpn_status":
-        return { state: "Disconnected", active_profile: null, profiles: [] };
+        return { state: "Disconnected", active_profile: null, profiles: [], logins: {} };
       case "import_vpn_profile":
       case "remove_vpn_profile":
+      case "set_vpn_login":
       case "connect_vpn":
       case "disconnect_vpn":
         throw new Error("The VPN only works in the LeanBrowser app, not in this preview.");
@@ -182,6 +183,9 @@
     vpnFeedback: $("vpn-feedback"),
     vpnRemoveBtn: $("vpn-remove-btn"),
     vpnFile: $("vpn-file"),
+    vpnLogin: $("vpn-login"),
+    vpnUsername: $("vpn-username"),
+    vpnPassword: $("vpn-password"),
     bookmarksPanelList: $("bookmarks-panel-list"),
     historyPanelList: $("history-panel-list"),
     settingsBmToggle: $("settings-bm-toggle"),
@@ -515,7 +519,7 @@
     }
   }
 
-  let vpnStatus = { state: "Disconnected", active_profile: null, profiles: [] };
+  let vpnStatus = { state: "Disconnected", active_profile: null, profiles: [], logins: {} };
   let vpnTimer = null;
 
   /** Turns the Rust `VpnState` into its name and what it carries. */
@@ -530,7 +534,8 @@
     const profilesChanged = String(status.profiles) !== String(vpnStatus.profiles);
     const activeChanged = status.active_profile !== vpnStatus.active_profile;
     vpnStatus = status;
-    const [state, detail] = vpnState(status);
+    const [state, info] = vpnState(status);
+    const detail = state === "Error" ? info.replace(/\.?$/, ".") : "";
     const isOn = !!status.active_profile;
     const isConnected = state === "Connected";
     const color = isConnected ? "green" : isOn || state === "Connecting" ? "amber" : "gray";
@@ -561,12 +566,64 @@
       );
     }
 
+    renderVpnLogin(profilesChanged || activeChanged);
+
     // Turning the VPN on or off closes the page, so it opens again the new way.
     if (isTauri && (isConnected || !isOn) && activeChanged) syncViewport();
     else if (isTauri && isConnected && (before === "Connecting" || before === "Error")) syncViewport();
 
     clearTimeout(vpnTimer);
     if (isOn || state === "Connecting") vpnTimer = setTimeout(refreshVpnStatus, 2000);
+  }
+
+  /** Shows the sign-in fields if the chosen profile needs them. `reset` replaces what is typed. */
+  function renderVpnLogin(reset) {
+    const name = els.vpnProfileSelect.value;
+    const username = vpnStatus.logins[name];
+    els.vpnLogin.hidden = username === undefined;
+    els.vpnUsername.disabled = els.vpnPassword.disabled = !!vpnStatus.active_profile;
+    els.vpnPassword.placeholder = username ? "Password (saved)" : "Password";
+    if (reset) {
+      els.vpnUsername.value = username || "";
+      els.vpnPassword.value = "";
+    }
+  }
+
+  async function connectVpn(name) {
+    const saved = vpnStatus.logins[name];
+    if (saved !== undefined) {
+      const username = els.vpnUsername.value.trim();
+      const password = els.vpnPassword.value;
+      const changed = password || username !== saved;
+      if (!username || (changed && !password)) {
+        els.vpnFeedback.textContent = "Enter the username and password from your VPN provider.";
+        (username ? els.vpnPassword : els.vpnUsername).focus();
+        return;
+      }
+      if (changed && !(await changeVpn("set_vpn_login", { name, username, password }, "VPN sign-in saved"))) return;
+    }
+    if (await changeVpn("connect_vpn", { name }, `VPN connected: ${name}`)) els.vpnPassword.value = "";
+  }
+
+  /** Some .ovpn files name other files, such as ca.crt. Puts those that were chosen with it inside. */
+  async function readVpnFiles(files) {
+    const main = files.find((f) => /\.(ovpn|conf)$/i.test(f.name)) || files[0];
+    let config = await main.text();
+    for (const file of files) {
+      if (file === main) continue;
+      const text = (await file.text()).trim();
+      config = config
+        .split(/\r?\n/)
+        .flatMap((line) => {
+          const [, tag, path, , direction] =
+            line.match(/^\s*(ca|cert|key|extra-certs|tls-auth|tls-crypt|tls-crypt-v2|crl-verify)\s+("[^"]+"|\S+)(\s+([01]))?\s*$/) || [];
+          if (path?.replaceAll('"', "").split(/[\\/]+/).pop() !== file.name) return line;
+          const block = [`<${tag}>`, text, `</${tag}>`];
+          return direction ? [`key-direction ${direction}`, ...block] : block;
+        })
+        .join("\n");
+    }
+    return [config, main.name.replace(/\.(ovpn|conf)$/i, "")];
   }
 
   async function refreshVpnStatus() {
@@ -615,7 +672,7 @@
     { label: "Toggle Reader Mode", hint: "Firefox-style", run: () => { readerMode = !readerMode; syncViewport(); } },
     { label: "Open Video Downloader", hint: "yt-dlp 8×", run: () => togglePanel("download-panel", true) },
     { label: "Open Shields & Ad Blocker", hint: "Brave-style", run: () => togglePanel("shield-panel", true) },
-    { label: "Open WireGuard VPN", hint: "Built-in", run: () => togglePanel("vpn-panel", true) },
+    { label: "Open VPN", hint: "Built-in", run: () => togglePanel("vpn-panel", true) },
     { label: "Switch Light / Dark Theme", hint: "Appearance", run: () => toggleTheme() },
     { label: "Workspace: Work", hint: "Opera-style", run: () => switchWorkspace("work") },
     { label: "Workspace: Media", hint: "Opera-style", run: () => switchWorkspace("media") },
@@ -878,26 +935,30 @@
   });
 
   els.vpnFile.addEventListener("change", async () => {
-    const [file] = els.vpnFile.files;
-    if (!file) return;
-    els.vpnConfigInput.value = await file.text();
-    els.vpnProfileName.value ||= file.name.replace(/\.conf$/i, "");
+    if (!els.vpnFile.files.length) return;
+    const [config, name] = await readVpnFiles([...els.vpnFile.files]);
+    els.vpnConfigInput.value = config;
+    els.vpnProfileName.value ||= name;
     els.vpnFile.value = "";
   });
 
   els.vpnImportBtn.addEventListener("click", async () => {
     const config = els.vpnConfigInput.value.trim();
     if (!config) {
-      els.vpnFeedback.textContent = "Choose the .conf file from your VPN provider first, or paste its text.";
+      els.vpnFeedback.textContent = "Choose the .ovpn or .conf file from your VPN provider first, or paste its text.";
       return;
     }
     const name = els.vpnProfileName.value.trim() || "My VPN";
     if (!(await changeVpn("import_vpn_profile", { name, config }, `VPN profile saved: ${name}`))) return;
     els.vpnProfileSelect.value = name;
+    renderVpnLogin(true);
     els.vpnConfigInput.value = "";
     els.vpnProfileName.value = "";
-    els.vpnFeedback.textContent = `Saved "${name}". Press Connect to use it.`;
+    const next = vpnStatus.logins[name] === "" ? "Enter your sign-in, then press Connect." : "Press Connect to use it.";
+    els.vpnFeedback.textContent = `Saved "${name}". ${next}`;
   });
+
+  els.vpnProfileSelect.addEventListener("change", () => renderVpnLogin(true));
 
   els.vpnRemoveBtn.addEventListener("click", () => {
     const name = els.vpnProfileSelect.value;
@@ -909,9 +970,9 @@
     if (vpnStatus.active_profile || vpnState(vpnStatus)[0] === "Connecting") {
       changeVpn("disconnect_vpn", {}, "VPN turned off");
     } else if (name) {
-      changeVpn("connect_vpn", { name }, `VPN connected: ${name}`);
+      connectVpn(name);
     } else {
-      els.vpnFeedback.textContent = "Add a WireGuard profile first.";
+      els.vpnFeedback.textContent = "Add a VPN profile first.";
     }
   });
 
