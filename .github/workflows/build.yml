@@ -127,6 +127,8 @@ jobs:
               node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
             Windows)
               export SMOKE_VPN_FILE="$APPDATA/dev.leanbrowser.app/vpn.json"
+              # WebView2 refuses to start while the last app's browser is still shutting down.
+              for _ in $(seq 30); do tasklist | grep -q msedgewebview2 || break; sleep 1; done
               node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
           esac
 
