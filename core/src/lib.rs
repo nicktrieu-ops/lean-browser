@@ -1,9 +1,11 @@
 pub mod adblock;
+pub mod ads;
 pub mod downloader;
 pub mod store;
 pub mod vpn;
 
 pub use adblock::{AdBlockStats, AdBlocker};
+pub use ads::Ad;
 pub use downloader::{
     DetectedMedia, DownloadJob, DownloadManager, DownloadQuality, DownloadStatus, MediaKind,
 };

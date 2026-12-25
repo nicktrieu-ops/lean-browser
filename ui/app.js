@@ -88,6 +88,8 @@
       case "connect_vpn":
       case "disconnect_vpn":
         throw new Error("The VPN only works in the LeanBrowser app, not in this preview.");
+      case "get_ads":
+        return { ads: await (await fetch("ads.json")).json(), checkout_url: null, license_key: null };
       case "add_bookmark": {
         if (!local.bookmarks.some((b) => b.url === args.url)) {
           local.bookmarks.push({ title: args.title, url: args.url });
@@ -388,6 +390,7 @@
     "bookmarks-panel",
     "history-panel",
     "settings-panel",
+    "ads-panel",
   ];
 
   function hasOverlayOpen() {
@@ -589,6 +592,38 @@
       if (vpnState(vpnStatus)[0] !== "Error") els.vpnFeedback.textContent = err.message || String(err);
       return false;
     }
+  }
+
+  // The strip changes rarely, so that it does not draw the eye.
+  const AD_CHANGE_MS = 10 * 60 * 1000;
+  let adStatus = { ads: [], checkout_url: null, license_key: null };
+  let ad = null;
+
+  function showNextAd() {
+    const { ads } = adStatus;
+    ad = ads[(ads.indexOf(ad) + 1) % ads.length] || null;
+    $("ad-strip").classList.toggle("hidden", !ad);
+    $("ad-link").textContent = ad ? ad.text : "";
+    $("ad-link").title = ad ? ad.url : "";
+  }
+
+  function renderAdStatus(status) {
+    adStatus = status;
+    const owned = !!status.license_key;
+    ad = status.ads[Math.floor(Math.random() * status.ads.length)];
+    showNextAd();
+    $("ad-remove-btn").classList.toggle("hidden", !status.checkout_url);
+    $("settings-ads-row").classList.toggle("hidden", !owned && !status.checkout_url);
+    $("settings-ads-label").textContent = owned ? "Ads removed" : "Ads";
+    $("settings-ads-btn").textContent = owned ? "Show key" : "Remove for $1.99";
+    $("ads-offer").classList.toggle("hidden", owned);
+    $("ads-done").classList.toggle("hidden", !owned);
+    $("ads-owned-key").value = status.license_key || "";
+  }
+
+  function openAdsPanel() {
+    $("ads-feedback").textContent = "";
+    togglePanel("ads-panel", true);
   }
 
   function setTheme(theme) {
@@ -911,6 +946,34 @@
     }
   });
 
+  $("ad-link").addEventListener("click", () => {
+    if (!ad) return;
+    togglePanel(null);
+    createTab("about:blank");
+    navigate(ad.url);
+  });
+  $("ad-remove-btn").addEventListener("click", openAdsPanel);
+  $("settings-ads-btn").addEventListener("click", openAdsPanel);
+  $("ads-buy-btn").addEventListener("click", () => {
+    call("open_external", { url: adStatus.checkout_url }).catch((err) => {
+      $("ads-feedback").textContent = `Could not open the checkout: ${err}`;
+    });
+  });
+  $("ads-key-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("ads-key-btn").disabled = true;
+    $("ads-feedback").textContent = "Checking your key…";
+    try {
+      renderAdStatus(await call("remove_ads", { key: $("ads-key-input").value }));
+      $("ads-feedback").textContent = "";
+      setStatus("Ads removed");
+    } catch (err) {
+      $("ads-feedback").textContent = String(err);
+    }
+    $("ads-key-btn").disabled = false;
+  });
+  setInterval(showNextAd, AD_CHANGE_MS);
+
   els.paletteBackdrop.addEventListener("click", (e) => {
     if (e.target === els.paletteBackdrop) closePalette();
   });
@@ -961,5 +1024,6 @@
   refreshAdBlockUI();
   renderBookmarks();
   refreshVpnStatus();
+  call("get_ads").then(renderAdStatus).catch(() => {});
   call("startup_url").then((url) => url && navigate(url));
 })();
