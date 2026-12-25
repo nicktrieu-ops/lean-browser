@@ -12,7 +12,7 @@
 // prints READY once clients can connect, and ends when its input closes.
 import { execFileSync, spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -110,6 +110,8 @@ writeFileSync(file("server.conf"), [
 ].join("\n"));
 if (conf) {
   const profile = ["client", "dev tun", `remote ${host} ${port}`, "nobind", "remote-cert-tls server", inline("ca", "ca.crt"), ...client];
+  // Linux keeps even root from writing to another user's file in /tmp.
+  rmSync(conf, { force: true });
   writeFileSync(conf, profile.join("\n") + "\n");
   chmodSync(conf, 0o644);
 }
