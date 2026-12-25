@@ -2,12 +2,17 @@ name: Build all platforms
 
 on:
   workflow_call:
+    inputs:
+      test-ads:
+        description: Show Google's test ads in the phone apps, and check that they appear
+        type: boolean
 
 permissions:
   contents: read
 
 env:
   TAURI_CLI: tauri-cli@2.13.1
+  PHONE_FEATURES: ${{ inputs.test-ads && '--features test-ads' || '' }}
 
 jobs:
   core:
@@ -194,7 +199,7 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cargo tauri android init --ci
           cargo tauri icon src-tauri/icons/icon.png
-          cargo tauri android build --ci --apk --target aarch64 armv7 x86_64
+          cargo tauri android build --ci --apk $PHONE_FEATURES --target aarch64 armv7 x86_64
 
       # Android only installs an update signed with the same key as the installed app. Without the
       # secrets every build gets a throwaway key: it installs, but not over an older build.
@@ -243,8 +248,11 @@ jobs:
           script: |
             adb install dist/*.apk
             node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot.png; adb logcat -d > logcat.txt; exit 1; }
+            ${{ inputs.test-ads && 'tests/ad-check.sh shown adb logcat -d && sleep 5 && adb exec-out screencap -p > screenshot-ad.png' || 'true' }}
             adb root && adb wait-for-device
+            adb logcat -c
             SMOKE_VPN=tests/ovpnserver.mjs SMOKE_VPN_FILE="$RUNNER_TEMP/vpn.json" SMOKE_SCREENSHOT="adb exec-out screencap -p > screenshot-vpn.png" node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot-vpn.png; adb logcat -d > logcat.txt; exit 1; }
+            tests/ad-check.sh absent adb logcat -d
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -272,6 +280,9 @@ jobs:
         with:
           go-version-file: tests/wgserver/go.mod
           cache-dependency-path: tests/wgserver/go.sum
+
+      - name: Use the Xcode that Google's ads need
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
 
       # Homebrew has no ready-made packages for Intel Macs any more, and building what Tauri asks for
       # takes 20 minutes. So this fetches XcodeGen itself, and stands in for a tool that is only used
@@ -302,13 +313,14 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Create the Xcode project
+        working-directory: src-tauri # Where Tauri looks for ios-project.yml.
         run: |
           cargo tauri ios init --ci
-          cargo tauri icon src-tauri/icons/icon.png
+          cargo tauri icon icons/icon.png
 
       - name: Build for the simulator
         run: |
-          cargo tauri ios build --ci --no-sign --target x86_64
+          cargo tauri ios build --ci --no-sign $PHONE_FEATURES --target x86_64
           mv src-tauri/gen/apple/build/x86_64/LeanBrowser.app "$RUNNER_TEMP/"
 
       - name: Open a web page in the app
@@ -322,6 +334,12 @@ jobs:
           SIMCTL_CHILD_LEANBROWSER_URL=http://127.0.0.1:8765/ node tests/smoke.mjs \
             xcrun simctl launch "$device" dev.leanbrowser.app || {
             xcrun simctl io booted screenshot screenshot.png; exit 1; }
+          if [ -n "$PHONE_FEATURES" ]; then
+            tests/ad-check.sh shown xcrun simctl spawn "$device" log show --last 10m \
+              --predicate 'eventMessage CONTAINS "LeanBrowser: "'
+            sleep 5
+            xcrun simctl io booted screenshot screenshot-ad.png
+          fi
           xcrun simctl terminate "$device" dev.leanbrowser.app
           echo "DEVICE=$device" >> "$GITHUB_ENV"
 
@@ -334,9 +352,12 @@ jobs:
           go build -C tests/wgserver -o "$SMOKE_VPN"
           data=$(xcrun simctl get_app_container "$DEVICE" dev.leanbrowser.app data)
           export SMOKE_VPN_FILE="$data/Library/Application Support/dev.leanbrowser.app/vpn.json"
+          start=$(date '+%Y-%m-%d %H:%M:%S')
           SIMCTL_CHILD_LEANBROWSER_WIREGUARD=1 SIMCTL_CHILD_LEANBROWSER_URL=http://lean.vpn/ node tests/smoke.mjs \
             xcrun simctl launch "$DEVICE" dev.leanbrowser.app || {
             xcrun simctl io booted screenshot screenshot-vpn.png; exit 1; }
+          tests/ad-check.sh absent xcrun simctl spawn "$DEVICE" log show --start "$start" \
+            --predicate 'eventMessage CONTAINS "LeanBrowser: "'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -347,7 +368,7 @@ jobs:
       # Unsigned: it has to be signed with an Apple account before an iPhone accepts it.
       - name: Build for iPhone and iPad
         run: |
-          cargo tauri ios build --ci --no-sign --target aarch64
+          cargo tauri ios build --ci --no-sign $PHONE_FEATURES --target aarch64
           mkdir dist
           version=$(jq -r .version src-tauri/tauri.conf.json)
           cp "$(find src-tauri/gen/apple/build -name '*.ipa' | head -1)" "dist/LeanBrowser_${version}_ios_unsigned.ipa"

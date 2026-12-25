@@ -2092,7 +2092,7 @@ dependencies = [
 
 [[package]]
 name = "lean-browser"
-version = "0.3.0"
+version = "0.2.4"
 dependencies = [
  "lean-browser-core",
  "lean-browser-downloads",

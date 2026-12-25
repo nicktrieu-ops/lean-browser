@@ -1,3 +1,4 @@
+import AdBanner
 import Network
 import Tauri
 import UIKit
@@ -24,6 +25,10 @@ struct SetProxyArgs: Decodable {
   let port: UInt16
 }
 
+struct LoadBannerArgs: Decodable {
+  let unitId: String
+}
+
 /// WebRTC finds its own way to other computers, past any proxy, and shows them the real address.
 private let blockWebRTC = """
   for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"]) {
@@ -36,6 +41,7 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
   private var page: WKWebView?
   private var script: String?
   private var usesProxy = false
+  private let banner = AdBanner()
 
   @objc public override func load(webview: WKWebView) {
     ui = webview
@@ -88,12 +94,57 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
       self.page = nil
       self.script = nil
       self.usesProxy = port != 0
+      // Google's ads do not go through the proxy, and would see the real address.
+      if self.usesProxy { self.banner.remove() }
       var configurations: [ProxyConfiguration] = []
       if let port = NWEndpoint.Port(rawValue: port), self.usesProxy {
         configurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: port))]
       }
       WKWebsiteDataStore.default().proxyConfigurations = configurations
       invoke.resolve()
+    }
+  }
+
+  @objc public func loadBanner(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(LoadBannerArgs.self)
+    DispatchQueue.main.async {
+      guard !self.usesProxy, let ui = self.ui, let controller = self.manager.viewController else {
+        invoke.resolve(["loaded": false, "privacyOptions": false])
+        return
+      }
+      self.banner.loadUnit(args.unitId, from: controller) { loaded in
+        if loaded, let view = self.banner.view {
+          view.isHidden = true
+          (ui.superview ?? ui).addSubview(view)
+        }
+        invoke.resolve(["loaded": loaded, "privacyOptions": self.banner.needsPrivacyOptions])
+      }
+    }
+  }
+
+  /// Centers the banner in the ad strip.
+  @objc public func placeBanner(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(SetBoundsArgs.self)
+    DispatchQueue.main.async {
+      if let view = self.banner.view {
+        let size = CGSize(width: 320, height: 50)
+        let origin = CGPoint(
+          x: args.x + (args.width - size.width) / 2, y: args.y + (args.height - size.height) / 2)
+        self.place(view, CGRect(origin: origin, size: size))
+        if view.isHidden && args.visible { NSLog("LeanBrowser: AdMob ad shown in %@", "\(view.frame)") }
+        view.isHidden = !args.visible
+      }
+      invoke.resolve()
+    }
+  }
+
+  @objc public func showAdPrivacy(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      guard let controller = self.manager.viewController else {
+        invoke.resolve()
+        return
+      }
+      self.banner.showPrivacyOptions(from: controller) { invoke.resolve() }
     }
   }
 
@@ -134,7 +185,7 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
   }
 
   /// Bounds arrive in CSS pixels, which are points on iOS, relative to the UI webview.
-  private func place(_ view: WKWebView, _ rect: CGRect) {
+  private func place(_ view: UIView, _ rect: CGRect) {
     guard let ui = ui, let host = view.superview else { return }
     view.frame = host === ui ? rect : ui.convert(rect, to: host)
   }

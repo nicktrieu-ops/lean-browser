@@ -5,7 +5,7 @@
 //! On desktop the crate is empty.
 #![cfg(mobile)]
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
     plugin::{Builder, PluginHandle, TauriPlugin},
     Manager, Runtime,
@@ -43,6 +43,21 @@ struct SetBoundsArgs {
 struct SetProxyArgs {
     /// Port of a SOCKS5 proxy on this device, 0 for none.
     port: u16,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LoadBannerArgs<'a> {
+    app_id: &'a str,
+    unit_id: &'a str,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BannerStatus {
+    pub loaded: bool,
+    /// Whether the user must be able to change their ad privacy choices.
+    pub privacy_options: bool,
 }
 
 pub struct BrowserView<R: Runtime>(PluginHandle<R>);
@@ -85,6 +100,23 @@ impl<R: Runtime> BrowserView<R> {
 
     pub async fn reload(&self) -> Result<(), String> {
         self.run("reload", ()).await
+    }
+
+    /// Loads an AdMob banner, which stays hidden until it is placed. Turning the proxy on removes it.
+    pub async fn load_banner(&self, app_id: &str, unit_id: &str) -> Result<BannerStatus, String> {
+        self.0
+            .run_mobile_plugin_async("loadBanner", LoadBannerArgs { app_id, unit_id })
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn place_banner(&self, bounds: Bounds, visible: bool) -> Result<(), String> {
+        self.run("placeBanner", SetBoundsArgs { visible, bounds })
+            .await
+    }
+
+    pub async fn show_ad_privacy(&self) -> Result<(), String> {
+        self.run("showAdPrivacy", ()).await
     }
 
     async fn run(&self, command: &str, args: impl Serialize) -> Result<(), String> {
