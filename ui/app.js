@@ -585,7 +585,8 @@
       return true;
     } catch (err) {
       await refreshVpnStatus();
-      els.vpnFeedback.textContent = err.message || String(err);
+      // A failed connection is already explained next to the button.
+      if (vpnState(vpnStatus)[0] !== "Error") els.vpnFeedback.textContent = err.message || String(err);
       return false;
     }
   }
