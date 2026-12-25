@@ -15,3 +15,33 @@ jobs:
   build:
     uses: ./.github/workflows/build.yml
     secrets: inherit
+
+  # Apart from the builds, because GitHub does not always have an Apple Silicon machine free: when
+  # none starts within 15 minutes this fails without saying anything about the app. Re-run it then.
+  apple-silicon:
+    name: Launch on Apple Silicon
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tests/wgserver/go.mod
+          cache-dependency-path: tests/wgserver/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-aarch64-apple-darwin
+      - name: Install the app from the disk image
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" ./*_aarch64.dmg
+          cp -R "$RUNNER_TEMP/dmg/LeanBrowser.app" /Applications/
+          codesign --verify --deep --strict --verbose=2 /Applications/LeanBrowser.app
+      - name: Open a web page in the app
+        run: node tests/smoke.mjs /Applications/LeanBrowser.app/Contents/MacOS/lean-browser "{url}"
+      - name: Open a web page through the VPN
+        run: |
+          export SMOKE_VPN="$RUNNER_TEMP/wgserver"
+          go build -C tests/wgserver -o "$SMOKE_VPN"
+          export SMOKE_VPN_FILE="$HOME/Library/Application Support/dev.leanbrowser.app/vpn.json"
+          node tests/smoke.mjs /Applications/LeanBrowser.app/Contents/MacOS/lean-browser "{url}"

@@ -32,7 +32,7 @@ jobs:
       matrix:
         include:
           # macos-latest often waits so long for a machine that the job times out, so both Mac
-          # builds use the Intel runner. It cannot run the Apple Silicon app, only build it.
+          # builds use the Intel runner. It cannot run the Apple Silicon app; ci.yml launches that one.
           - { name: macOS Apple Silicon, os: macos-15-intel, target: aarch64-apple-darwin }
           - { name: macOS Intel, os: macos-15-intel, target: x86_64-apple-darwin, smoke: true }
           - { name: Windows x64, os: windows-latest, target: x86_64-pc-windows-msvc, smoke: true }
