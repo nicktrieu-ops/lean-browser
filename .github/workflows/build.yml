@@ -234,6 +234,34 @@ jobs:
           go-version-file: tests/wgserver/go.mod
           cache-dependency-path: tests/wgserver/go.sum
 
+      # Homebrew has no ready-made packages for Intel Macs any more, and building what Tauri asks for
+      # takes 20 minutes. So this fetches XcodeGen itself, and stands in for a tool that is only used
+      # with an iPhone on a cable. The last one works around Tauri, which on Intel Macs passes a
+      # simulator name that Xcode takes for a real iPhone.
+      - name: Prepare the iOS tools
+        env:
+          XCODEGEN: https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          XCODEGEN_SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+        run: |
+          curl -fsSL "$XCODEGEN" -o "$RUNNER_TEMP/xcodegen.zip"
+          shasum -a 256 -c <<<"$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          tools="$RUNNER_TEMP/tools"
+          mkdir "$tools"
+          printf '#!/bin/sh\nexit 1\n' > "$tools/idevicesyslog"
+          cat > "$tools/xcodebuild" <<'EOF'
+          #!/bin/bash
+          args=()
+          for arg; do
+            case "$arg" in "platform=iOS Simulator,name="*) arg="generic/platform=iOS Simulator" ;; esac
+            args+=("$arg")
+          done
+          exec /usr/bin/xcodebuild "${args[@]}"
+          EOF
+          chmod +x "$tools"/*
+          echo "$tools" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
       - name: Create the Xcode project
         run: |
           cargo tauri ios init --ci
