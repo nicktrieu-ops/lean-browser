@@ -274,12 +274,16 @@
     }
   }
 
+  function titleOf(url) {
+    return url === "about:blank" ? "New Tab" : url.replace(/^https?:\/\//, "").split("/")[0];
+  }
+
   async function navigate(rawInput) {
     const tab = currentTab();
     if (!tab) return;
     const resolved = await call("resolve_url", { input: rawInput });
     tab.url = resolved;
-    tab.title = resolved === "about:blank" ? "New Tab" : resolved.replace(/^https?:\/\//, "").split("/")[0];
+    tab.title = titleOf(resolved);
     tab.history = tab.history.slice(0, tab.index + 1);
     tab.history.push(resolved);
     tab.index = tab.history.length - 1;
@@ -310,6 +314,33 @@
   function showViewError(text) {
     els.viewError.textContent = text;
     els.viewError.classList.toggle("hidden", !text);
+  }
+
+  /** Counts the pages that the UI has opened. */
+  let opened = 0;
+  /** The address of the page before, which the page view may report until the next one starts. */
+  let addressBefore = null;
+  /** Set until the page view has been told to open the page of the tab. */
+  let opening = false;
+
+  /** Keeps the tab and the address bar on the page that links in the page have led to. */
+  async function followPage() {
+    const tab = currentTab();
+    if (document.hidden || opening || !tab || tab.url === "about:blank" || readerMode || loadPending) return;
+    const during = opened;
+    const url = await call("native_url");
+    if (during !== opened || tab !== currentTab() || !/^https?:/.test(url || "") || url === addressBefore) return;
+    addressBefore = null;
+    if (url === tab.url) return;
+    tab.url = url;
+    tab.title = titleOf(url);
+    if (document.activeElement !== els.urlInput) els.urlInput.value = url;
+    showBookmarked(tab);
+    renderTabs();
+  }
+
+  function showBookmarked(tab) {
+    els.bookmarkBtn.textContent = local.bookmarks.some((b) => b.url === tab.url) ? "★" : "☆";
   }
 
   function syncViewport() {
@@ -347,12 +378,18 @@
           call("hide_native_webview").catch(() => {});
         } else {
           const r = getViewportRect();
+          const during = ++opened;
+          opening = true;
           call("navigate_native_webview", {
             url: tab.url,
             x: r.x,
             y: r.y,
             width: r.width,
             height: r.height,
+          }).then((before) => {
+            if (during !== opened) return;
+            addressBefore = before;
+            opening = false;
           }).catch((err) => {
             showViewError(String(err));
             setStatus(`Navigation error: ${err}`);
@@ -364,8 +401,7 @@
       }
     }
 
-    const isBookmarked = local.bookmarks.some((b) => b.url === tab.url);
-    els.bookmarkBtn.textContent = isBookmarked ? "★" : "☆";
+    showBookmarked(tab);
   }
 
   function getViewportRect() {
@@ -1044,6 +1080,7 @@
   });
   $("ad-privacy-btn").addEventListener("click", () => call("show_ad_privacy").catch(() => {}));
   setInterval(showNextAd, AD_CHANGE_MS);
+  if (isTauri) setInterval(() => followPage().catch(() => {}), 500);
 
   els.paletteBackdrop.addEventListener("click", (e) => {
     if (e.target === els.paletteBackdrop) closePalette();

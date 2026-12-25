@@ -208,6 +208,11 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     fun hide(invoke: Invoke) = onPage(invoke) { setVisible(false) }
 
     @Command
+    fun url(invoke: Invoke) {
+        activity.runOnUiThread { invoke.resolve(JSObject().apply { put("url", page?.url) }) }
+    }
+
+    @Command
     fun back(invoke: Invoke) = onPage(invoke) { it.goBack() }
 
     @Command

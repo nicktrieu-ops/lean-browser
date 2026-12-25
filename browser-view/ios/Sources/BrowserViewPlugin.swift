@@ -152,6 +152,12 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     onPage(invoke) { $0.isHidden = true }
   }
 
+  @objc public func url(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      invoke.resolve(["url": self.page?.url?.absoluteString ?? ""])
+    }
+  }
+
   @objc public func back(_ invoke: Invoke) {
     onPage(invoke) { $0.goBack() }
   }
