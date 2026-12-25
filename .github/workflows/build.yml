@@ -26,9 +26,11 @@ jobs:
           go-version-file: tests/wgserver/go.mod
           cache-dependency-path: tests/wgserver/go.sum
       - run: go build -C tests/wgserver -o "$RUNNER_TEMP/wgserver"
+      - run: sudo apt-get update && sudo apt-get install -y openvpn
       - run: cargo test --locked --workspace
         env:
           WGSERVER: ${{ runner.temp }}/wgserver
+          OVPNSERVER: ${{ github.workspace }}/tests/ovpnserver.mjs
 
   desktop:
     name: ${{ matrix.name }}
@@ -91,24 +93,50 @@ jobs:
             Windows) node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
           esac
 
-      - name: Open a web page through the VPN
+      - name: Update the VPN server list
         if: matrix.smoke
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) data="$HOME/.local/share"; app=(xvfb-run "$OUT/lean-browser") ;;
+            macOS) data="$HOME/Library/Application Support"; app=("$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser") ;;
+            Windows) data="$APPDATA"; app=("$OUT/lean-browser.exe") ;;
+          esac
+          list="$data/dev.leanbrowser.app/vpn-servers.tsv"
+          rm -f "$list"
+          "${app[@]}" &
+          for _ in {1..40}; do [ -s "$list" ] && break; sleep 1; done
+          kill $! || true
+          wc -l "$list"
+
+      # Homebrew would have to build openvpn on an Intel Mac, and on Windows it needs a driver. So
+      # these two check that pages go through the tunnel with WireGuard, which is otherwise off.
+      - name: Open a web page through the VPN (WireGuard)
+        if: matrix.smoke && runner.os != 'Linux'
         env:
-          SMOKE_SCREENSHOT: ${{ runner.os == 'Linux' && 'import -window root screenshot-vpn.png' || runner.os == 'macOS' && 'screencapture -x screenshot-vpn.png' || '' }}
+          LEANBROWSER_WIREGUARD: 1
+          SMOKE_SCREENSHOT: ${{ runner.os == 'macOS' && 'screencapture -x screenshot-vpn.png' || '' }}
         run: |
           export SMOKE_VPN="$RUNNER_TEMP/wgserver.exe"
           go build -C tests/wgserver -o "$SMOKE_VPN"
           case "$RUNNER_OS" in
-            Linux) data="$HOME/.local/share" ;;
-            macOS) data="$HOME/Library/Application Support" ;;
-            Windows) data="$APPDATA" ;;
+            macOS)
+              export SMOKE_VPN_FILE="$HOME/Library/Application Support/dev.leanbrowser.app/vpn.json"
+              node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
+            Windows)
+              export SMOKE_VPN_FILE="$APPDATA/dev.leanbrowser.app/vpn.json"
+              node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
           esac
-          export SMOKE_VPN_FILE="$data/dev.leanbrowser.app/vpn.json"
-          case "$RUNNER_OS" in
-            Linux) xvfb-run -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}" ;;
-            macOS) node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
-            Windows) node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
-          esac
+
+      - name: Open a web page through the VPN
+        if: matrix.smoke && runner.os == 'Linux'
+        env:
+          SMOKE_VPN: tests/ovpnserver.mjs
+          SMOKE_SCREENSHOT: import -window root screenshot-vpn.png
+        run: |
+          sudo apt-get install -y openvpn
+          export SMOKE_VPN_FILE="$HOME/.local/share/dev.leanbrowser.app/vpn.json"
+          xvfb-run -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}"
 
       - name: Collect installers
         run: |
@@ -186,11 +214,7 @@ jobs:
           name: app-android
           path: dist/*.apk
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: tests/wgserver/go.mod
-          cache-dependency-path: tests/wgserver/go.sum
-      - run: go build -C tests/wgserver -o "$RUNNER_TEMP/wgserver"
+      - run: sudo apt-get update && sudo apt-get install -y openvpn
       - name: Let the emulator use hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -212,7 +236,7 @@ jobs:
             ${{ inputs.test-ads && 'tests/ad-check.sh shown adb logcat -d && sleep 5 && adb exec-out screencap -p > screenshot-ad.png' || 'true' }}
             adb root && adb wait-for-device
             adb logcat -c
-            SMOKE_VPN="$RUNNER_TEMP/wgserver" SMOKE_VPN_FILE="$RUNNER_TEMP/vpn.json" SMOKE_SCREENSHOT="adb exec-out screencap -p > screenshot-vpn.png" node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot-vpn.png; adb logcat -d > logcat.txt; exit 1; }
+            SMOKE_VPN=tests/ovpnserver.mjs SMOKE_VPN_FILE="$RUNNER_TEMP/vpn.json" SMOKE_SCREENSHOT="adb exec-out screencap -p > screenshot-vpn.png" node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot-vpn.png; adb logcat -d > logcat.txt; exit 1; }
             tests/ad-check.sh absent adb logcat -d
       - uses: actions/upload-artifact@v4
         if: always()
@@ -242,13 +266,13 @@ jobs:
           go-version-file: tests/wgserver/go.mod
           cache-dependency-path: tests/wgserver/go.sum
 
+      - name: Use the Xcode that Google's ads need
+        run: sudo xcode-select -s /Applications/Xcode_26.3.app
+
       # Homebrew has no ready-made packages for Intel Macs any more, and building what Tauri asks for
       # takes 20 minutes. So this fetches XcodeGen itself, and stands in for a tool that is only used
       # with an iPhone on a cable. The last one works around Tauri, which on Intel Macs passes a
       # simulator name that Xcode takes for a real iPhone.
-      - name: Use the Xcode that Google's ads need
-        run: sudo xcode-select -s /Applications/Xcode_26.3.app
-
       - name: Prepare the iOS tools
         env:
           XCODEGEN: https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
@@ -296,7 +320,7 @@ jobs:
             xcrun simctl launch "$device" dev.leanbrowser.app || {
             xcrun simctl io booted screenshot screenshot.png; exit 1; }
           if [ -n "$PHONE_FEATURES" ]; then
-            tests/ad-check.sh shown xcrun simctl spawn "$device" log show --last 5m \
+            tests/ad-check.sh shown xcrun simctl spawn "$device" log show --last 10m \
               --predicate 'eventMessage CONTAINS "LeanBrowser: "'
             sleep 5
             xcrun simctl io booted screenshot screenshot-ad.png
@@ -304,7 +328,7 @@ jobs:
           xcrun simctl terminate "$device" dev.leanbrowser.app
           echo "DEVICE=$device" >> "$GITHUB_ENV"
 
-      - name: Open a web page through the VPN
+      - name: Open a web page through the VPN (WireGuard, as on the Intel Mac)
         env:
           SMOKE_TIMEOUT: 300
           SMOKE_SCREENSHOT: xcrun simctl io booted screenshot screenshot-vpn.png
@@ -314,7 +338,7 @@ jobs:
           data=$(xcrun simctl get_app_container "$DEVICE" dev.leanbrowser.app data)
           export SMOKE_VPN_FILE="$data/Library/Application Support/dev.leanbrowser.app/vpn.json"
           start=$(date '+%Y-%m-%d %H:%M:%S')
-          SIMCTL_CHILD_LEANBROWSER_URL=http://lean.vpn/ node tests/smoke.mjs \
+          SIMCTL_CHILD_LEANBROWSER_WIREGUARD=1 SIMCTL_CHILD_LEANBROWSER_URL=http://lean.vpn/ node tests/smoke.mjs \
             xcrun simctl launch "$DEVICE" dev.leanbrowser.app || {
             xcrun simctl io booted screenshot screenshot-vpn.png; exit 1; }
           tests/ad-check.sh absent xcrun simctl spawn "$DEVICE" log show --start "$start" \

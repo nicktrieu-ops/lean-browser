@@ -309,6 +309,7 @@ pub fn run() {
             list_downloads,
             vpn::import_vpn_profile,
             vpn::remove_vpn_profile,
+            vpn::set_vpn_login,
             vpn::connect_vpn,
             vpn::disconnect_vpn,
             vpn::get_vpn_status,

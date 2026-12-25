@@ -1,45 +1,28 @@
-//! The WireGuard session and the TCP/IP stack on top of it, all driven by one task.
+//! The TCP/IP stack on top of the VPN session, both driven by one task.
 
-use boringtun::noise::{Tunn, TunnResult};
-use boringtun::x25519::{PublicKey, StaticSecret};
-use lean_browser_core::WireGuardProfile;
+use crate::link::{Link, Network};
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::socket::dns::{self, GetQueryResultError, QueryHandle};
 use smoltcp::socket::tcp::{self, CongestionControl, State};
 use smoltcp::time::Instant as StackInstant;
 use smoltcp::wire::{DnsQueryType, HardwareAddress, IpAddress, IpCidr};
-use socket2::{Domain, Socket, Type};
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
-use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf};
-use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Sleep;
 
-/// Small enough for every network, including mobile ones that drop larger WireGuard packets.
-const DEFAULT_MTU: usize = 1280;
 const RECEIVE_BUFFER: usize = 512 * 1024;
 const SEND_BUFFER: usize = 128 * 1024;
-const UDP_BUFFER: usize = 4 * 1024 * 1024;
 const PIPE_BUFFER: usize = 64 * 1024;
-const MAX_PACKET: usize = 65_535;
-/// How many packets to take in before giving the connections a turn.
-const RECEIVE_BATCH: usize = 256;
 const TICK: Duration = Duration::from_millis(250);
-/// WireGuard sessions end after 180 seconds. Renewing earlier keeps an idle tunnel up.
-const RENEW_AFTER: Duration = Duration::from_secs(120);
-const DEAD_AFTER: Duration = Duration::from_secs(180);
-/// A live server answers any data within 10 seconds, if only with an empty packet.
-const SILENT_AFTER: Duration = Duration::from_secs(20);
-const HANDSHAKE_RETRY: Duration = Duration::from_secs(5);
 
 pub enum Command {
     Connect(SocketAddr, oneshot::Sender<DuplexStream>),
@@ -67,12 +50,8 @@ struct Query {
 }
 
 pub struct Engine {
-    udp: UdpSocket,
-    endpoint: SocketAddr,
-    wireguard: Tunn,
-    last_handshake_attempt: Instant,
-    /// When the first data was sent that the server has not reacted to.
-    unanswered_since: Option<Instant>,
+    link: Link,
+    network: Arc<RwLock<Network>>,
     packets: PacketQueue,
     interface: Interface,
     sockets: SocketSet<'static>,
@@ -84,46 +63,22 @@ pub struct Engine {
     timer: Pin<Box<Sleep>>,
     last_tick: Instant,
     up: Arc<AtomicBool>,
-    ready: Option<oneshot::Sender<()>>,
-    /// Scratch space for encrypted and decrypted packets.
-    input: Vec<u8>,
-    output: Vec<u8>,
+    error: Arc<OnceLock<String>>,
 }
 
 impl Engine {
-    pub async fn new(
-        profile: &WireGuardProfile,
-        endpoint: SocketAddr,
+    /// `network` is what the link has reported, and follows it when the link connects again.
+    pub fn new(
+        link: Link,
+        network: Arc<RwLock<Network>>,
         commands: mpsc::Receiver<Command>,
         up: Arc<AtomicBool>,
-        ready: oneshot::Sender<()>,
-    ) -> Result<Self, String> {
-        let udp = bind_udp(endpoint).map_err(|e| format!("Could not open a socket: {e}"))?;
-        let wireguard = Tunn::new(
-            StaticSecret::from(profile.private_key),
-            PublicKey::from(profile.public_key),
-            profile.preshared_key,
-            Some(
-                profile
-                    .persistent_keepalive
-                    .filter(|s| *s > 0)
-                    .unwrap_or(25),
-            ),
-            rand::random::<u32>() >> 8,
-            None,
-        );
-
-        let mtu = profile.mtu.map_or(DEFAULT_MTU, usize::from);
-        let mut packets = PacketQueue::new(mtu.clamp(1280, 9000));
+        error: Arc<OnceLock<String>>,
+    ) -> Self {
+        let mut packets = PacketQueue::new(network.read().unwrap().mtu);
         let mut config = Config::new(HardwareAddress::Ip);
         config.random_seed = rand::random();
         let mut interface = Interface::new(config, &mut packets, StackInstant::now());
-        interface.update_ip_addrs(|list| {
-            for net in &profile.addresses {
-                // The prefix does not matter: everything is sent to the server.
-                let _ = list.push(IpCidr::new(net.addr.into(), net.prefix));
-            }
-        });
         // There is no real gateway on a tunnel, any address will do.
         let _ = interface
             .routes_mut()
@@ -131,21 +86,12 @@ impl Engine {
         let _ = interface
             .routes_mut()
             .add_default_ipv6_route(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 1));
-
-        let mut dns_servers: Vec<IpAddress> =
-            profile.dns.iter().take(4).map(|a| (*a).into()).collect();
-        if dns_servers.is_empty() {
-            dns_servers.push(IpAddress::v4(1, 1, 1, 1));
-        }
         let mut sockets = SocketSet::new(Vec::new());
-        let dns = sockets.add(dns::Socket::new(&dns_servers, Vec::new()));
+        let dns = sockets.add(dns::Socket::new(&[], Vec::new()));
 
         let mut engine = Self {
-            udp,
-            endpoint,
-            wireguard,
-            last_handshake_attempt: Instant::now(),
-            unanswered_since: None,
+            link,
+            network,
             packets,
             interface,
             sockets,
@@ -157,17 +103,28 @@ impl Engine {
             timer: Box::pin(tokio::time::sleep(TICK)),
             last_tick: Instant::now(),
             up,
-            ready: Some(ready),
-            input: vec![0; MAX_PACKET],
-            output: vec![0; MAX_PACKET],
+            error,
         };
+        engine.apply_network();
         engine
-            .udp
-            .writable()
-            .await
-            .map_err(|e| format!("Could not use the network: {e}"))?;
-        engine.start_handshake();
-        Ok(engine)
+    }
+
+    fn apply_network(&mut self) {
+        let network = self.network.read().unwrap();
+        self.interface.update_ip_addrs(|list| {
+            list.clear();
+            for net in &network.addresses {
+                // The prefix does not matter: everything is sent to the server.
+                let _ = list.push(IpCidr::new(net.addr.into(), net.prefix));
+            }
+        });
+        let mut servers: Vec<IpAddress> = network.dns.iter().take(4).map(|a| (*a).into()).collect();
+        if servers.is_empty() {
+            servers.push(IpAddress::v4(1, 1, 1, 1));
+        }
+        self.sockets
+            .get_mut::<dns::Socket>(self.dns)
+            .update_servers(&servers);
     }
 
     /// Runs until the task is aborted.
@@ -182,10 +139,26 @@ impl Engine {
                 None => return Poll::Ready(()),
             }
         }
-        self.receive(cx);
+        if let Some(network) = self.link.poll(cx, &mut self.packets.received) {
+            let moved = network.addresses != self.network.read().unwrap().addresses;
+            *self.network.write().unwrap() = network;
+            self.apply_network();
+            if moved {
+                // Sites know the open connections by the old address.
+                for connection in &self.connections {
+                    self.sockets
+                        .get_mut::<tcp::Socket>(connection.handle)
+                        .abort();
+                }
+            }
+        }
         if self.last_tick.elapsed() >= TICK {
             self.last_tick = Instant::now();
-            self.tick();
+            self.link.tick();
+        }
+        self.up.store(self.link.is_up(), Ordering::Relaxed);
+        if let Some(error) = self.link.error() {
+            self.error.get_or_init(|| error.to_string());
         }
 
         // Moving data can free up room for more, so go on until nothing happens.
@@ -195,11 +168,15 @@ impl Engine {
                 self.interface
                     .poll(StackInstant::now(), &mut self.packets, &mut self.sockets);
             self.finish_queries();
-            self.send_packets();
+            for packet in self.packets.outgoing.drain(..) {
+                self.link.send(packet);
+            }
             if !moved && polled == smoltcp::iface::PollResult::None {
                 break;
             }
         }
+
+        self.link.flush(cx);
 
         let delay = self
             .interface
@@ -224,12 +201,7 @@ impl Engine {
                     self.queries.push(Query { handle, reply });
                 }
             }
-            Command::Rebind => {
-                if let Ok(udp) = bind_udp(self.endpoint) {
-                    self.udp = udp;
-                }
-                self.start_handshake();
-            }
+            Command::Rebind => self.link.rebind(),
         }
     }
 
@@ -306,104 +278,6 @@ impl Engine {
         }
         self.queries = waiting;
     }
-
-    fn receive(&mut self, cx: &mut Context<'_>) {
-        let mut input = std::mem::take(&mut self.input);
-        for _ in 0..RECEIVE_BATCH {
-            let mut buffer = ReadBuf::new(&mut input);
-            match self.udp.poll_recv_from(cx, &mut buffer) {
-                Poll::Pending => {
-                    self.input = input;
-                    return;
-                }
-                // Such as "port unreachable" for an earlier packet. The timers will retry.
-                Poll::Ready(Err(_)) => break,
-                Poll::Ready(Ok(_)) => {
-                    let length = buffer.filled().len();
-                    self.decrypt(&input[..length]);
-                }
-            }
-        }
-        self.input = input;
-        cx.waker().wake_by_ref();
-    }
-
-    fn decrypt(&mut self, datagram: &[u8]) {
-        let mut result = self.wireguard.decapsulate(None, datagram, &mut self.output);
-        if !matches!(result, TunnResult::Err(_)) {
-            self.unanswered_since = None;
-        }
-        loop {
-            match result {
-                TunnResult::WriteToNetwork(packet) => {
-                    send(&self.udp, self.endpoint, packet);
-                    // There may be more to send, which an empty datagram asks for.
-                    result = self.wireguard.decapsulate(None, &[], &mut self.output);
-                }
-                TunnResult::WriteToTunnelV4(packet, _) | TunnResult::WriteToTunnelV6(packet, _) => {
-                    self.packets.received.push_back(packet.to_vec());
-                    break;
-                }
-                TunnResult::Done | TunnResult::Err(_) => break,
-            }
-        }
-        self.update_state();
-    }
-
-    fn send_packets(&mut self) {
-        while let Some(packet) = self.packets.outgoing.pop_front() {
-            if let TunnResult::WriteToNetwork(data) =
-                self.wireguard.encapsulate(&packet, &mut self.output)
-            {
-                self.unanswered_since.get_or_insert_with(Instant::now);
-                send(&self.udp, self.endpoint, data);
-            }
-        }
-    }
-
-    fn tick(&mut self) {
-        if let TunnResult::WriteToNetwork(packet) = self.wireguard.update_timers(&mut self.output) {
-            send(&self.udp, self.endpoint, packet);
-        }
-        let stale = !self.answering()
-            || self
-                .wireguard
-                .time_since_last_handshake()
-                .is_none_or(|age| age >= RENEW_AFTER);
-        if stale && self.last_handshake_attempt.elapsed() >= HANDSHAKE_RETRY {
-            self.start_handshake();
-        }
-        self.update_state();
-    }
-
-    fn start_handshake(&mut self) {
-        self.last_handshake_attempt = Instant::now();
-        if let TunnResult::WriteToNetwork(packet) = self
-            .wireguard
-            .format_handshake_initiation(&mut self.output, true)
-        {
-            send(&self.udp, self.endpoint, packet);
-        }
-    }
-
-    fn answering(&self) -> bool {
-        self.unanswered_since
-            .is_none_or(|since| since.elapsed() < SILENT_AFTER)
-    }
-
-    fn update_state(&mut self) {
-        let up = self
-            .wireguard
-            .time_since_last_handshake()
-            .is_some_and(|age| age < DEAD_AFTER)
-            && self.answering();
-        self.up.store(up, Ordering::Relaxed);
-        if up {
-            if let Some(ready) = self.ready.take() {
-                let _ = ready.send(());
-            }
-        }
-    }
 }
 
 impl Connection {
@@ -472,26 +346,6 @@ impl Connection {
 }
 
 const FIRST_PORT: u16 = 49_152;
-
-fn bind_udp(endpoint: SocketAddr) -> io::Result<UdpSocket> {
-    let any: SocketAddr = if endpoint.is_ipv4() {
-        (Ipv4Addr::UNSPECIFIED, 0).into()
-    } else {
-        (Ipv6Addr::UNSPECIFIED, 0).into()
-    };
-    let socket = Socket::new(Domain::for_address(any), Type::DGRAM, None)?;
-    // Many downloads at once arrive in bursts. The system may allow less, which still works.
-    let _ = socket.set_recv_buffer_size(UDP_BUFFER);
-    let _ = socket.set_send_buffer_size(UDP_BUFFER);
-    socket.set_nonblocking(true)?;
-    socket.bind(&any.into())?;
-    UdpSocket::from_std(socket.into())
-}
-
-/// A packet that cannot be sent right now is dropped, as on any network. TCP sends it again.
-fn send(udp: &UdpSocket, endpoint: SocketAddr, packet: &[u8]) {
-    let _ = udp.try_send_to(packet, endpoint);
-}
 
 /// The network device of the TCP/IP stack: packets that came out of, or go into, the tunnel.
 struct PacketQueue {

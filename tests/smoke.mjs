@@ -8,8 +8,8 @@
 //   SMOKE_TIMEOUT     seconds to wait for the page (default 90)
 //   SMOKE_SCREENSHOT  shell command to run once the page has loaded
 //
-// With SMOKE_VPN, the path of the server built from tests/wgserver, the page exists only behind
-// that WireGuard server, under a name that nothing else can look up. The app gets a profile for it:
+// With SMOKE_VPN, the path of the server built from tests/wgserver or of tests/ovpnserver.mjs, the
+// page exists only behind that WireGuard or OpenVPN server, under a name that nothing else can look up. The app gets a profile for it:
 //   SMOKE_VPN_FILE    where to write the app's vpn.json
 import { spawn, execSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -65,7 +65,7 @@ function pageShown(w, h) {
 
 if (vpn) {
   const conf = join(tmpdir(), "lean-smoke.conf");
-  const server = start(vpn, ["-host", host, "-port", VPN_PORT, "-conf", conf], ["ignore", "pipe", "inherit"]);
+  const server = start(vpn, ["-host", host, "-port", VPN_PORT, "-conf", conf], ["pipe", "pipe", "inherit"]);
   createInterface({ input: server.stdout }).on("line", (line) => {
     console.log(`server: ${line}`);
     const size = line.match(/^PAGE (\d+)x(\d+)$/);

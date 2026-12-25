@@ -2,11 +2,11 @@
 //! HTTP CONNECT, for the video downloader.
 
 use crate::engine::Command;
-use lean_browser_core::{IpNet, WireGuardProfile};
+use crate::link::Network;
 use smoltcp::wire::DnsQueryType;
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::net::{TcpListener, TcpStream};
@@ -71,19 +71,26 @@ pub async fn serve(mut listener: TcpListener, dialer: Dialer, rebind: Arc<Notify
 #[derive(Clone)]
 pub struct Dialer {
     commands: mpsc::Sender<Command>,
-    allowed: Arc<[IpNet]>,
-    has_ipv4: bool,
-    has_ipv6: bool,
+    network: Arc<RwLock<Network>>,
 }
 
 impl Dialer {
-    pub fn new(commands: mpsc::Sender<Command>, profile: &WireGuardProfile) -> Self {
-        Self {
-            commands,
-            allowed: profile.allowed_ips.clone().into(),
-            has_ipv4: profile.addresses.iter().any(|a| a.addr.is_ipv4()),
-            has_ipv6: profile.addresses.iter().any(|a| a.addr.is_ipv6()),
-        }
+    pub fn new(commands: mpsc::Sender<Command>, network: Arc<RwLock<Network>>) -> Self {
+        Self { commands, network }
+    }
+
+    /// Whether the server gave this client an IPv4 and an IPv6 address.
+    fn versions(&self) -> (bool, bool) {
+        let network = self.network.read().unwrap();
+        let has = |v4| network.addresses.iter().any(|a| a.addr.is_ipv4() == v4);
+        (has(true), has(false))
+    }
+
+    fn usable(&self, addr: IpAddr) -> bool {
+        let (ipv4, ipv6) = self.versions();
+        let has_address = if addr.is_ipv4() { ipv4 } else { ipv6 };
+        let network = self.network.read().unwrap();
+        has_address && network.allowed.iter().any(|net| net.contains(addr))
     }
 
     async fn dial(&self, host: Host, port: u16) -> Result<DuplexStream, u8> {
@@ -96,14 +103,7 @@ impl Dialer {
         }
         // Addresses that the server does not route are refused. Going around the tunnel for
         // them would show the site the user's own address.
-        let usable = addrs.into_iter().filter(|addr| {
-            let has_address = if addr.is_ipv4() {
-                self.has_ipv4
-            } else {
-                self.has_ipv6
-            };
-            has_address && self.allowed.iter().any(|net| net.contains(*addr))
-        });
+        let usable = addrs.into_iter().filter(|addr| self.usable(*addr));
         let mut error = NOT_ALLOWED;
         for addr in usable {
             let (reply, stream) = oneshot::channel();
@@ -120,10 +120,8 @@ impl Dialer {
     }
 
     async fn resolve(&self, name: &str) -> Vec<IpAddr> {
-        for (enabled, kind) in [
-            (self.has_ipv4, DnsQueryType::A),
-            (self.has_ipv6, DnsQueryType::Aaaa),
-        ] {
+        let (ipv4, ipv6) = self.versions();
+        for (enabled, kind) in [(ipv4, DnsQueryType::A), (ipv6, DnsQueryType::Aaaa)] {
             if !enabled {
                 continue;
             }
