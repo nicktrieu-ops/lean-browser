@@ -108,7 +108,13 @@ jobs:
           rm -f "$list"
           "${app[@]}" &
           for _ in {1..40}; do [ -s "$list" ] && break; sleep 1; done
-          kill $! || true
+          # The browser that WebView2 starts can outlive the app, and then no other app can start one.
+          if [ "$RUNNER_OS" = Windows ]; then
+            taskkill //F //T //IM lean-browser.exe || true
+            taskkill //F //T //IM msedgewebview2.exe || true
+          else
+            kill $! || true
+          fi
           wc -l "$list"
 
       # Homebrew would have to build openvpn on an Intel Mac, and on Windows it needs a driver. So
