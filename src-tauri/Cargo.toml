@@ -1,6 +1,6 @@
 [package]
 name = "lean-browser"
-version = "0.3.0"
+version = "0.2.4"
 edition = "2021"
 description = "Fast, lean, zero-bloat browser powered by Tauri + Rust"
 
