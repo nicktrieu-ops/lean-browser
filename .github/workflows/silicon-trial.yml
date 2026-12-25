@@ -7,16 +7,20 @@ permissions:
   actions: read
 jobs:
   launch:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: eef453aa377403615fb7b285d28d37a3465d528f
+          ref: ccc883d706f9f800fb97003634dd22e7f2a4a9a8
       - uses: actions/download-artifact@v4
         with:
           name: app-aarch64-apple-darwin
-          run-id: 51806267162
+          run-id: 51810856390
           github-token: ${{ github.token }}
       - name: Install the app from the disk image
         run: |
