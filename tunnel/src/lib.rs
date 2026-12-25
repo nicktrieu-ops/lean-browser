@@ -31,13 +31,15 @@ pub struct Tunnel {
 
 impl Tunnel {
     /// Connects to the server and returns once it has answered. Must run inside a Tokio runtime.
-    pub async fn start(profile: &WireGuardProfile) -> Result<Self, String> {
+    /// `port` is the local port for the proxy, 0 for any.
+    pub async fn start(profile: &WireGuardProfile, port: u16) -> Result<Self, String> {
         let endpoint = resolve_endpoint(&profile.endpoint).await?;
         let up = Arc::new(AtomicBool::new(false));
         let (ready_tx, ready_rx) = oneshot::channel();
         let (commands, command_rx) = mpsc::channel(64);
         let engine = Engine::new(profile, endpoint, command_rx, up.clone(), ready_tx).await?;
-        let listener = socks::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        let listener = socks::listen(SocketAddr::from(([127, 0, 0, 1], port)))
+            .await
             .map_err(|e| format!("Could not start the local proxy: {e}"))?;
         let proxy = listener.local_addr().map_err(|e| e.to_string())?;
         let rebind = Arc::new(Notify::new());

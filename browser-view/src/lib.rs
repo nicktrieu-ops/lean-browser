@@ -39,6 +39,12 @@ struct SetBoundsArgs {
     bounds: Bounds,
 }
 
+#[derive(Serialize)]
+struct SetProxyArgs {
+    /// Port of a SOCKS5 proxy on this device, 0 for none.
+    port: u16,
+}
+
 pub struct BrowserView<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> BrowserView<R> {
@@ -57,6 +63,12 @@ impl<R: Runtime> BrowserView<R> {
     pub async fn set_bounds(&self, bounds: Bounds, visible: bool) -> Result<(), String> {
         self.run("setBounds", SetBoundsArgs { visible, bounds })
             .await
+    }
+
+    /// Closes the page, and loads the next one through a SOCKS5 proxy on this device, or directly.
+    pub async fn set_proxy(&self, port: Option<u16>) -> Result<(), String> {
+        let port = port.unwrap_or(0);
+        self.run("setProxy", SetProxyArgs { port }).await
     }
 
     pub async fn hide(&self) -> Result<(), String> {

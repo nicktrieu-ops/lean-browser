@@ -17,9 +17,6 @@
     ],
     downloads: [],
     nextDownloadId: 1,
-    vpnConnected: false,
-    vpnActive: null,
-    vpnProfiles: [],
     bookmarks: [
       { title: "Google", url: "https://www.google.com" },
       { title: "DuckDuckGo", url: "https://duckduckgo.com" },
@@ -84,31 +81,13 @@
       }
       case "list_downloads":
         return local.downloads;
-      case "import_vpn_profile": {
-        if (!args.config.includes("[Interface]") || !args.config.includes("[Peer]")) {
-          throw new Error("WireGuard config must contain [Interface] and [Peer]");
-        }
-        if (!local.vpnProfiles.includes(args.name)) local.vpnProfiles.push(args.name);
-        return {
-          state: local.vpnConnected ? { Connected: { server_name: local.vpnActive, endpoint: "wireguard" } } : "Disconnected",
-          active_profile: local.vpnActive,
-          profiles: local.vpnProfiles,
-        };
-      }
-      case "connect_vpn":
-        local.vpnConnected = true;
-        local.vpnActive = args.name;
-        return { state: { Connected: { server_name: args.name, endpoint: "wireguard" } }, active_profile: args.name, profiles: local.vpnProfiles };
-      case "disconnect_vpn":
-        local.vpnConnected = false;
-        local.vpnActive = null;
-        return { state: "Disconnected", active_profile: null, profiles: local.vpnProfiles };
       case "get_vpn_status":
-        return {
-          state: local.vpnConnected ? { Connected: { server_name: local.vpnActive, endpoint: "wireguard" } } : "Disconnected",
-          active_profile: local.vpnActive,
-          profiles: local.vpnProfiles,
-        };
+        return { state: "Disconnected", active_profile: null, profiles: [] };
+      case "import_vpn_profile":
+      case "remove_vpn_profile":
+      case "connect_vpn":
+      case "disconnect_vpn":
+        throw new Error("The VPN only works in the LeanBrowser app, not in this preview.");
       case "add_bookmark": {
         if (!local.bookmarks.some((b) => b.url === args.url)) {
           local.bookmarks.push({ title: args.title, url: args.url });
@@ -199,7 +178,10 @@
     vpnProfileName: $("vpn-profile-name"),
     vpnConfigInput: $("vpn-config-input"),
     vpnImportBtn: $("vpn-import-btn"),
+    viewError: $("view-error"),
     vpnFeedback: $("vpn-feedback"),
+    vpnRemoveBtn: $("vpn-remove-btn"),
+    vpnFile: $("vpn-file"),
     bookmarksPanelList: $("bookmarks-panel-list"),
     historyPanelList: $("history-panel-list"),
     settingsBmToggle: $("settings-bm-toggle"),
@@ -323,9 +305,19 @@
     }
   }
 
+  /** Set when a page should load once the panel that covers it closes. */
+  let loadPending = false;
+
+  function showViewError(text) {
+    els.viewError.textContent = text;
+    els.viewError.classList.toggle("hidden", !text);
+  }
+
   function syncViewport() {
     const tab = currentTab();
     if (!tab) return;
+    loadPending = false;
+    showViewError("");
 
     els.readerBtn.classList.toggle("active", readerMode);
     if (readerMode) {
@@ -352,6 +344,7 @@
         els.webFrame.classList.add("hidden");
         els.webFrame.src = "about:blank";
         if (hasOverlayOpen()) {
+          loadPending = true;
           call("hide_native_webview").catch(() => {});
         } else {
           const r = getViewportRect();
@@ -361,7 +354,10 @@
             y: r.y,
             width: r.width,
             height: r.height,
-          }).catch((err) => setStatus(`Navigation error: ${err}`));
+          }).catch((err) => {
+            showViewError(String(err));
+            setStatus(`Navigation error: ${err}`);
+          });
         }
       } else {
         els.webFrame.classList.remove("hidden");
@@ -404,6 +400,10 @@
     if (!isTauri) return;
     const tab = currentTab();
     const shouldShow = tab && tab.url !== "about:blank" && !readerMode && !hasOverlayOpen();
+    if (shouldShow && loadPending) {
+      syncViewport();
+      return;
+    }
     const r = getViewportRect();
     call("sync_native_webview_bounds", {
       x: r.x,
@@ -515,34 +515,78 @@
     }
   }
 
+  let vpnStatus = { state: "Disconnected", active_profile: null, profiles: [] };
+  let vpnTimer = null;
+
+  /** Turns the Rust `VpnState` into its name and what it carries. */
+  function vpnState(status) {
+    if (typeof status.state === "string") return [status.state, null];
+    return Object.entries(status.state)[0];
+  }
+
   function renderVpnStatus(status) {
     if (!status) return;
-    const isConnected = status.state && typeof status.state === "object" && "Connected" in status.state;
-    els.vpnDot.className = "dot " + (isConnected ? "green" : "gray");
-    els.sbVpnPip.className = "sb-pip " + (isConnected ? "" : "gray");
-    els.vpnLabel.textContent = isConnected ? "VPN On" : "VPN";
-    els.ntpVpnStat.textContent = isConnected ? "On" : "Off";
-    els.vpnHero.classList.toggle("connected", isConnected);
-    els.vpnStatusText.textContent = isConnected ? `Connected` : "Disconnected";
-    els.vpnSubText.textContent = isConnected
-      ? `Encrypted via ${status.active_profile || "WireGuard"}`
-      : "Your real IP is exposed";
-    els.vpnToggleBtn.textContent = isConnected ? "Disconnect" : "Connect";
+    const [before] = vpnState(vpnStatus);
+    const profilesChanged = String(status.profiles) !== String(vpnStatus.profiles);
+    const activeChanged = status.active_profile !== vpnStatus.active_profile;
+    vpnStatus = status;
+    const [state, detail] = vpnState(status);
+    const isOn = !!status.active_profile;
+    const isConnected = state === "Connected";
+    const color = isConnected ? "green" : isOn || state === "Connecting" ? "amber" : "gray";
+    const blocked = "Pages stay blocked until the VPN is back or you turn it off.";
+    const [title, text] = {
+      Connected: ["Connected", `Pages in LeanBrowser go through ${status.active_profile}`],
+      Connecting: ["Connecting…", isOn ? blocked : "Waiting for the server to answer"],
+      Reconnecting: ["Reconnecting…", `The server stopped answering. ${blocked}`],
+      Error: ["Not connected", isOn ? `${detail} ${blocked}` : detail],
+      Disconnected: ["Off", "Sites see your own IP address"],
+    }[state];
 
-    els.vpnProfileSelect.innerHTML = "";
-    if (!status.profiles || status.profiles.length === 0) {
-      const opt = document.createElement("option");
-      opt.value = "";
-      opt.textContent = "No profiles imported";
-      els.vpnProfileSelect.appendChild(opt);
-    } else {
-      for (const name of status.profiles) {
-        const opt = document.createElement("option");
-        opt.value = name;
-        opt.textContent = name;
-        if (name === status.active_profile) opt.selected = true;
-        els.vpnProfileSelect.appendChild(opt);
+    els.vpnDot.className = `dot ${color}`;
+    els.sbVpnPip.className = `sb-pip ${color}`;
+    els.vpnLabel.textContent = isConnected ? "VPN on" : isOn ? "VPN…" : "VPN";
+    els.ntpVpnStat.textContent = isConnected ? "On" : isOn ? "Not connected" : "Off";
+    els.vpnHero.classList.toggle("connected", isConnected);
+    els.vpnStatusText.textContent = title;
+    els.vpnSubText.textContent = text;
+    els.vpnToggleBtn.textContent = isOn ? "Turn off" : state === "Connecting" ? "Cancel" : "Connect";
+    els.vpnRemoveBtn.disabled = isOn || !status.profiles.length;
+
+    if (profilesChanged || activeChanged || !els.vpnProfileSelect.options.length) {
+      const chosen = status.active_profile || els.vpnProfileSelect.value;
+      const names = status.profiles.length ? status.profiles : [""];
+      els.vpnProfileSelect.replaceChildren(
+        ...names.map((name) => new Option(name || "No profiles yet", name, false, name === chosen))
+      );
+    }
+
+    // Turning the VPN on or off closes the page, so it opens again the new way.
+    if (isTauri && (isConnected || !isOn) && activeChanged) syncViewport();
+    else if (isTauri && isConnected && (before === "Connecting" || before === "Error")) syncViewport();
+
+    clearTimeout(vpnTimer);
+    if (isOn || state === "Connecting") vpnTimer = setTimeout(refreshVpnStatus, 2000);
+  }
+
+  async function refreshVpnStatus() {
+    renderVpnStatus(await call("get_vpn_status"));
+  }
+
+  async function changeVpn(command, args, done) {
+    els.vpnFeedback.textContent = "";
+    try {
+      const change = call(command, args);
+      if (command === "connect_vpn") {
+        renderVpnStatus({ ...vpnStatus, state: "Connecting" });
       }
+      renderVpnStatus(await change);
+      setStatus(done);
+      return true;
+    } catch (err) {
+      await refreshVpnStatus();
+      els.vpnFeedback.textContent = err.message || String(err);
+      return false;
     }
   }
 
@@ -777,7 +821,7 @@
     if (!t || t.url === "about:blank") return;
     if (isTauri) {
       call("open_external", { url: t.url })
-        .then(() => setStatus(`Opened ${t.title} in system browser`))
+        .then(() => setStatus(`Opened ${t.title} in system browser${vpnStatus.active_profile ? ", outside the VPN" : ""}`))
         .catch((err) => setStatus(`Could not open system browser: ${err}`));
       return;
     }
@@ -832,33 +876,37 @@
     }
   });
 
-  els.vpnImportBtn.addEventListener("click", async () => {
-    const name = els.vpnProfileName.value.trim() || "Singapore Fast";
-    const config = els.vpnConfigInput.value.trim();
-    try {
-      const status = await call("import_vpn_profile", { name, config });
-      renderVpnStatus(status);
-      els.vpnFeedback.textContent = `Imported "${name}"`;
-      setStatus(`VPN profile imported: ${name}`);
-    } catch (err) {
-      els.vpnFeedback.textContent = String(err);
-    }
+  els.vpnFile.addEventListener("change", async () => {
+    const [file] = els.vpnFile.files;
+    if (!file) return;
+    els.vpnConfigInput.value = await file.text();
+    els.vpnProfileName.value ||= file.name.replace(/\.conf$/i, "");
+    els.vpnFile.value = "";
   });
 
-  els.vpnToggleBtn.addEventListener("click", async () => {
-    const status = await call("get_vpn_status");
-    const isConnected = status.state && typeof status.state === "object" && "Connected" in status.state;
-    if (isConnected) {
-      renderVpnStatus(await call("disconnect_vpn"));
-      setStatus("VPN disconnected");
+  els.vpnImportBtn.addEventListener("click", async () => {
+    const config = els.vpnConfigInput.value.trim();
+    const name = els.vpnProfileName.value.trim() || "My VPN";
+    if (!(await changeVpn("import_vpn_profile", { name, config }, `VPN profile saved: ${name}`))) return;
+    els.vpnProfileSelect.value = name;
+    els.vpnConfigInput.value = "";
+    els.vpnProfileName.value = "";
+    els.vpnFeedback.textContent = `Saved "${name}". Press Connect to use it.`;
+  });
+
+  els.vpnRemoveBtn.addEventListener("click", () => {
+    const name = els.vpnProfileSelect.value;
+    changeVpn("remove_vpn_profile", { name }, `VPN profile removed: ${name}`);
+  });
+
+  els.vpnToggleBtn.addEventListener("click", () => {
+    const name = els.vpnProfileSelect.value;
+    if (vpnStatus.active_profile || vpnState(vpnStatus)[0] === "Connecting") {
+      changeVpn("disconnect_vpn", {}, "VPN turned off");
+    } else if (name) {
+      changeVpn("connect_vpn", { name }, `VPN connected: ${name}`);
     } else {
-      const name = els.vpnProfileSelect.value;
-      if (!name) {
-        els.vpnFeedback.textContent = "Import a WireGuard .conf profile first.";
-        return;
-      }
-      renderVpnStatus(await call("connect_vpn", { name }));
-      setStatus(`VPN connected: ${name}`);
+      els.vpnFeedback.textContent = "Add a WireGuard profile first.";
     }
   });
 
@@ -911,6 +959,6 @@
   createTab("about:blank");
   refreshAdBlockUI();
   renderBookmarks();
-  call("get_vpn_status").then(renderVpnStatus);
+  refreshVpnStatus();
   call("startup_url").then((url) => url && navigate(url));
 })();

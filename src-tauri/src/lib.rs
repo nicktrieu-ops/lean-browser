@@ -1,17 +1,21 @@
 use lean_browser_core::{
     AdBlockStats, Bookmark, BrowserCore, DetectedMedia, DownloadJob, DownloadManager,
-    DownloadQuality, DownloadStatus, HistoryEntry, VpnStatus,
+    DownloadQuality, DownloadStatus, HistoryEntry,
 };
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, State, Url};
+use tauri::{AppHandle, Manager, RunEvent, State, Url};
 use tauri_plugin_opener::OpenerExt;
 
 #[cfg_attr(desktop, path = "page_view_desktop.rs")]
 #[cfg_attr(mobile, path = "page_view_mobile.rs")]
 mod page_view;
 use page_view::Bounds;
+#[cfg(target_os = "macos")]
+mod macos_proxy;
+mod vpn;
+use vpn::Vpn;
 
 struct AppState(Mutex<BrowserCore>);
 
@@ -63,6 +67,7 @@ async fn navigate_native_webview(
     height: f64,
 ) -> Result<(), String> {
     let url = Url::parse(&url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
+    app.state::<Vpn>().route()?;
     let (enabled, cosmetic_css) = {
         let core = state.0.lock().unwrap();
         (core.adblock.enabled, core.adblock.cosmetic_css())
@@ -193,16 +198,23 @@ fn spawn_ytdlp(_args: &[String]) -> DownloadStatus {
 #[tauri::command]
 fn start_video_download(
     state: State<AppState>,
+    vpn: State<Vpn>,
     url: String,
     quality: DownloadQuality,
 ) -> Result<DownloadJob, String> {
+    let proxy = vpn.route()?;
     let output_dir = default_download_dir();
-    let (job, args) = {
+    let (job, mut args) = {
         let mut core = state.0.lock().unwrap();
         let job = core.downloader.enqueue(url, output_dir, quality);
         let args = DownloadManager::build_ytdlp_args(&job);
         (job, args)
     };
+
+    if let Some(port) = proxy {
+        // Not SOCKS: yt-dlp hands some videos to ffmpeg, which would ignore it and go around it.
+        args.splice(0..0, ["--proxy".into(), format!("http://127.0.0.1:{port}")]);
+    }
 
     let job_id = job.id;
     let status = spawn_ytdlp(&args);
@@ -230,35 +242,6 @@ fn start_video_download(
 fn list_downloads(state: State<AppState>) -> Vec<DownloadJob> {
     let core = state.0.lock().unwrap();
     core.downloader.jobs().to_vec()
-}
-
-#[tauri::command]
-fn import_vpn_profile(
-    state: State<AppState>,
-    name: String,
-    config: String,
-) -> Result<VpnStatus, String> {
-    let mut core = state.0.lock().unwrap();
-    core.vpn.import_config(name, &config)?;
-    Ok(core.vpn.status())
-}
-
-#[tauri::command]
-fn connect_vpn(state: State<AppState>, name: String) -> Result<VpnStatus, String> {
-    let mut core = state.0.lock().unwrap();
-    core.vpn.connect(&name)
-}
-
-#[tauri::command]
-fn disconnect_vpn(state: State<AppState>) -> VpnStatus {
-    let mut core = state.0.lock().unwrap();
-    core.vpn.disconnect()
-}
-
-#[tauri::command]
-fn get_vpn_status(state: State<AppState>) -> VpnStatus {
-    let core = state.0.lock().unwrap();
-    core.vpn.status()
 }
 
 #[tauri::command]
@@ -293,6 +276,11 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_browser_view::init());
     builder
         .manage(AppState(Mutex::new(BrowserCore::new())))
+        .manage(Vpn::default())
+        .setup(|app| {
+            vpn::restore(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             navigate_native_webview,
             sync_native_webview_bounds,
@@ -311,15 +299,21 @@ pub fn run() {
             detect_media,
             start_video_download,
             list_downloads,
-            import_vpn_profile,
-            connect_vpn,
-            disconnect_vpn,
-            get_vpn_status,
+            vpn::import_vpn_profile,
+            vpn::remove_vpn_profile,
+            vpn::connect_vpn,
+            vpn::disconnect_vpn,
+            vpn::get_vpn_status,
             add_bookmark,
             list_bookmarks,
             record_history,
             list_history,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running LeanBrowser");
+        .build(tauri::generate_context!())
+        .expect("error while running LeanBrowser")
+        .run(|app, event| {
+            if let RunEvent::Resumed = event {
+                vpn::wake(app);
+            }
+        });
 }

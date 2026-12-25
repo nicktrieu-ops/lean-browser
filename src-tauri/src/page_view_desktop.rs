@@ -1,5 +1,6 @@
 //! The web page area on Windows, macOS and Linux: a second webview inside the main window.
 
+use crate::vpn::Vpn;
 use tauri::webview::WebviewBuilder;
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl};
 
@@ -55,9 +56,68 @@ pub async fn navigate(
         builder = builder.initialization_script(inject_js);
     }
 
+    if let Some(port) = app.state::<Vpn>().route()? {
+        builder = through_proxy(app, builder, port)?;
+    }
+
     window
         .add_child(builder, bounds.position, bounds.size)
         .map_err(|e| format!("Failed to create native browser webview: {e}"))?;
+    Ok(())
+}
+
+/// WebRTC finds its own way to other computers, past any proxy, and shows them the real address.
+const BLOCK_WEBRTC: &str = r#"for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"]) {
+  if (name in window) Object.defineProperty(window, name, { value: undefined });
+}"#;
+
+/// Points a new page view at the VPN's proxy.
+fn through_proxy(
+    app: &AppHandle,
+    builder: WebviewBuilder<tauri::Wry>,
+    port: u16,
+) -> Result<WebviewBuilder<tauri::Wry>, String> {
+    let builder = builder.initialization_script_for_all_frames(BLOCK_WEBRTC);
+
+    // Here the proxy belongs to a folder of cookies and caches, so the VPN needs its own.
+    #[cfg(not(target_os = "macos"))]
+    let builder = {
+        let data = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+        let proxy = Url::parse(&format!("socks5://127.0.0.1:{port}")).map_err(|e| e.to_string())?;
+        builder
+            .data_directory(data.join("vpn-pages"))
+            .proxy_url(proxy)
+    };
+    // On macOS `set_proxy` has already done it.
+    #[cfg(target_os = "macos")]
+    let _ = (app, port);
+
+    // This replaces the arguments that Tauri sets, so they are repeated here.
+    #[cfg(windows)]
+    let builder = builder.additional_browser_args(&format!(
+        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+         --autoplay-policy=no-user-gesture-required \
+         --proxy-server=socks5://127.0.0.1:{port} \
+         --force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+    ));
+    Ok(builder)
+}
+
+/// Makes the next page load through the VPN's proxy, or directly for `None`. The page that is open
+/// closes, because it still has connections of the other kind.
+pub async fn set_proxy(app: &AppHandle, _port: Option<u16>) -> Result<(), String> {
+    if let Some(webview) = view(app) {
+        webview.close().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let _ = tx.send(crate::macos_proxy::set(_port));
+        })
+        .map_err(|e| e.to_string())?;
+        rx.await.map_err(|e| e.to_string())??;
+    }
     Ok(())
 }
 

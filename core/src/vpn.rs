@@ -81,6 +81,7 @@ impl fmt::Debug for WireGuardProfile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VpnStatus {
     pub state: VpnState,
+    /// The profile that pages go through, set while the VPN is on. Filled in by the shell.
     pub active_profile: Option<String>,
     pub profiles: Vec<String>,
 }
@@ -89,7 +90,6 @@ pub struct VpnStatus {
 #[derive(Debug, Default)]
 pub struct VpnManager {
     state: VpnState,
-    active_profile: Option<String>,
     profiles: Vec<WireGuardProfile>,
 }
 
@@ -122,15 +122,14 @@ impl VpnManager {
         &self.profiles
     }
 
-    pub fn set_state(&mut self, state: VpnState, active_profile: Option<String>) {
+    pub fn set_state(&mut self, state: VpnState) {
         self.state = state;
-        self.active_profile = active_profile;
     }
 
     pub fn status(&self) -> VpnStatus {
         VpnStatus {
             state: self.state.clone(),
-            active_profile: self.active_profile.clone(),
+            active_profile: None,
             profiles: self.profiles.iter().map(|p| p.name.clone()).collect(),
         }
     }

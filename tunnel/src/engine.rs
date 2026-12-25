@@ -37,6 +37,8 @@ const TICK: Duration = Duration::from_millis(250);
 /// WireGuard sessions end after 180 seconds. Renewing earlier keeps an idle tunnel up.
 const RENEW_AFTER: Duration = Duration::from_secs(120);
 const DEAD_AFTER: Duration = Duration::from_secs(180);
+/// A live server answers any data within 10 seconds, if only with an empty packet.
+const SILENT_AFTER: Duration = Duration::from_secs(20);
 const HANDSHAKE_RETRY: Duration = Duration::from_secs(5);
 
 pub enum Command {
@@ -69,6 +71,8 @@ pub struct Engine {
     endpoint: SocketAddr,
     wireguard: Tunn,
     last_handshake_attempt: Instant,
+    /// When the first data was sent that the server has not reacted to.
+    unanswered_since: Option<Instant>,
     packets: PacketQueue,
     interface: Interface,
     sockets: SocketSet<'static>,
@@ -99,7 +103,12 @@ impl Engine {
             StaticSecret::from(profile.private_key),
             PublicKey::from(profile.public_key),
             profile.preshared_key,
-            Some(profile.persistent_keepalive.filter(|s| *s > 0).unwrap_or(25)),
+            Some(
+                profile
+                    .persistent_keepalive
+                    .filter(|s| *s > 0)
+                    .unwrap_or(25),
+            ),
             rand::random::<u32>() >> 8,
             None,
         );
@@ -136,6 +145,7 @@ impl Engine {
             endpoint,
             wireguard,
             last_handshake_attempt: Instant::now(),
+            unanswered_since: None,
             packets,
             interface,
             sockets,
@@ -181,11 +191,9 @@ impl Engine {
         // Moving data can free up room for more, so go on until nothing happens.
         loop {
             let moved = self.serve_connections(cx);
-            let polled = self.interface.poll(
-                StackInstant::now(),
-                &mut self.packets,
-                &mut self.sockets,
-            );
+            let polled =
+                self.interface
+                    .poll(StackInstant::now(), &mut self.packets, &mut self.sockets);
             self.finish_queries();
             self.send_packets();
             if !moved && polled == smoltcp::iface::PollResult::None {
@@ -321,9 +329,10 @@ impl Engine {
     }
 
     fn decrypt(&mut self, datagram: &[u8]) {
-        let mut result = self
-            .wireguard
-            .decapsulate(None, datagram, &mut self.output);
+        let mut result = self.wireguard.decapsulate(None, datagram, &mut self.output);
+        if !matches!(result, TunnResult::Err(_)) {
+            self.unanswered_since = None;
+        }
         loop {
             match result {
                 TunnResult::WriteToNetwork(packet) => {
@@ -346,6 +355,7 @@ impl Engine {
             if let TunnResult::WriteToNetwork(data) =
                 self.wireguard.encapsulate(&packet, &mut self.output)
             {
+                self.unanswered_since.get_or_insert_with(Instant::now);
                 send(&self.udp, self.endpoint, data);
             }
         }
@@ -355,10 +365,11 @@ impl Engine {
         if let TunnResult::WriteToNetwork(packet) = self.wireguard.update_timers(&mut self.output) {
             send(&self.udp, self.endpoint, packet);
         }
-        let stale = self
-            .wireguard
-            .time_since_last_handshake()
-            .is_none_or(|age| age >= RENEW_AFTER);
+        let stale = !self.answering()
+            || self
+                .wireguard
+                .time_since_last_handshake()
+                .is_none_or(|age| age >= RENEW_AFTER);
         if stale && self.last_handshake_attempt.elapsed() >= HANDSHAKE_RETRY {
             self.start_handshake();
         }
@@ -375,11 +386,17 @@ impl Engine {
         }
     }
 
+    fn answering(&self) -> bool {
+        self.unanswered_since
+            .is_none_or(|since| since.elapsed() < SILENT_AFTER)
+    }
+
     fn update_state(&mut self) {
         let up = self
             .wireguard
             .time_since_last_handshake()
-            .is_some_and(|age| age < DEAD_AFTER);
+            .is_some_and(|age| age < DEAD_AFTER)
+            && self.answering();
         self.up.store(up, Ordering::Relaxed);
         if up {
             if let Some(ready) = self.ready.take() {

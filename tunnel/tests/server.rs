@@ -35,7 +35,7 @@ async fn start_server(port: u16) -> Server {
 }
 
 async fn connect(config: &str) -> Result<Tunnel, String> {
-    Tunnel::start(&parse_wireguard_config("test", config).unwrap()).await
+    Tunnel::start(&parse_wireguard_config("test", config).unwrap(), 0).await
 }
 
 /// Opens a connection through the proxy. The error is the SOCKS reply code.
@@ -76,7 +76,10 @@ async fn carries_traffic() {
     let size = 50_000_000;
     let started = Instant::now();
     let data = request(&tunnel, &format!("GET /bytes?n={size}"), b"").await;
-    println!("download: {:.0} Mbit/s", size as f64 * 8e-6 / started.elapsed().as_secs_f64());
+    println!(
+        "download: {:.0} Mbit/s",
+        size as f64 * 8e-6 / started.elapsed().as_secs_f64()
+    );
     assert_eq!(data.len(), size);
     assert!(data
         .chunks(64 * 1024)
@@ -84,7 +87,10 @@ async fn carries_traffic() {
 
     let started = Instant::now();
     let answer = request(&tunnel, "POST /upload", &vec![7; 10_000_000]).await;
-    println!("upload: {:.0} Mbit/s", 80.0 / started.elapsed().as_secs_f64());
+    println!(
+        "upload: {:.0} Mbit/s",
+        80.0 / started.elapsed().as_secs_f64()
+    );
     assert_eq!(answer, b"10000000");
 
     let started = Instant::now();
@@ -114,7 +120,10 @@ async fn join_all<F: std::future::Future>(futures: impl Iterator<Item = F>) -> V
         }
     })
     .await;
-    futures.into_iter().filter_map(|(_, output)| output).collect()
+    futures
+        .into_iter()
+        .filter_map(|(_, output)| output)
+        .collect()
 }
 
 #[tokio::test]
@@ -130,9 +139,17 @@ async fn refuses_what_the_server_does_not_route() {
 async fn reports_a_server_that_does_not_answer() {
     let server = start_server(51833).await;
     // Another client's key, which the server does not know.
-    let line = server.config.lines().find(|l| l.starts_with("PrivateKey")).unwrap();
-    let stranger = server.config.replace(line, &format!("PrivateKey = {}=", "A".repeat(43)));
-    assert!(connect(&stranger).await.is_err_and(|e| e.contains("did not answer")));
+    let line = server
+        .config
+        .lines()
+        .find(|l| l.starts_with("PrivateKey"))
+        .unwrap();
+    let stranger = server
+        .config
+        .replace(line, &format!("PrivateKey = {}=", "A".repeat(43)));
+    assert!(connect(&stranger)
+        .await
+        .is_err_and(|e| e.contains("did not answer")));
 }
 
 #[tokio::test]
@@ -147,6 +164,24 @@ async fn loads_nothing_while_the_server_is_gone_and_recovers() {
     tunnel.wake().await;
     let answer = timeout(Duration::from_secs(30), request(&tunnel, "GET /ip", b"")).await;
     assert_eq!(answer.unwrap(), b"10.9.0.2");
+}
+
+#[tokio::test]
+async fn speaks_http_connect() {
+    let server = start_server(51836).await;
+    let tunnel = connect(&server.config).await.unwrap();
+    for (request, answer) in [
+        ("CONNECT lean.vpn:80 HTTP/1.1", "HTTP/1.1 200"),
+        ("CONNECT 1.1.1.1:443 HTTP/1.1", "HTTP/1.1 502"),
+        ("GET http://lean.vpn/ip HTTP/1.1", "HTTP/1.1 501"),
+    ] {
+        let mut stream = TcpStream::connect(tunnel.proxy()).await.unwrap();
+        let request = format!("{request}\r\nHost: lean.vpn\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut reply = [0; 12];
+        stream.read_exact(&mut reply).await.unwrap();
+        assert_eq!(reply, answer.as_bytes());
+    }
 }
 
 #[tokio::test]

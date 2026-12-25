@@ -1,3 +1,4 @@
+import Network
 import Tauri
 import UIKit
 import WebKit
@@ -19,10 +20,22 @@ struct SetBoundsArgs: Decodable {
   let height: Double
 }
 
+struct SetProxyArgs: Decodable {
+  let port: UInt16
+}
+
+/// WebRTC finds its own way to other computers, past any proxy, and shows them the real address.
+private let blockWebRTC = """
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"]) {
+    if (name in window) Object.defineProperty(window, name, { value: undefined });
+  }
+  """
+
 class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
   private weak var ui: WKWebView?
   private var page: WKWebView?
   private var script: String?
+  private var usesProxy = false
 
   @objc public override func load(webview: WKWebView) {
     ui = webview
@@ -59,6 +72,28 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
         self.place(view, CGRect(x: args.x, y: args.y, width: args.width, height: args.height))
       }
       view.isHidden = !args.visible
+    }
+  }
+
+  /// The proxy applies to all web views of the app. The UI loads nothing from the network.
+  @objc public func setProxy(_ invoke: Invoke) throws {
+    let port = try invoke.parseArgs(SetProxyArgs.self).port
+    DispatchQueue.main.async {
+      guard #available(iOS 17.0, *) else {
+        if port == 0 { invoke.resolve() } else { invoke.reject("The VPN needs iOS 17 or later.") }
+        return
+      }
+      self.page?.stopLoading()
+      self.page?.removeFromSuperview()
+      self.page = nil
+      self.script = nil
+      self.usesProxy = port != 0
+      var configurations: [ProxyConfiguration] = []
+      if let port = NWEndpoint.Port(rawValue: port), self.usesProxy {
+        configurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: port))]
+      }
+      WKWebsiteDataStore.default().proxyConfigurations = configurations
+      invoke.resolve()
     }
   }
 
@@ -109,6 +144,10 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     script = source
     let controller = view.configuration.userContentController
     controller.removeAllUserScripts()
+    if usesProxy {
+      controller.addUserScript(
+        WKUserScript(source: blockWebRTC, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
     if !source.isEmpty {
       controller.addUserScript(
         WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))

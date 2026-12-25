@@ -128,6 +128,7 @@ svg {
   background: var(--green);
 }
 .sb-pip.gray { background: transparent; }
+.sb-pip.amber, .dot.amber { background: #f59e0b; }
 
 /* Browser Column */
 .browser-shell {
@@ -696,9 +697,12 @@ svg {
 .primary-btn.small, .secondary-btn.small { padding: 5px 10px; }
 .secondary-btn { background: var(--hover); color: var(--text); border: 1px solid var(--border); }
 .secondary-btn:hover { background: var(--active); }
+.secondary-btn:disabled { opacity: 0.5; cursor: default; }
 .full { width: 100%; }
 
 .hint { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.hint:empty { display: none; }
+.view-error { max-width: 420px; margin: 20vh auto 0; padding: 0 20px; text-align: center; color: var(--muted); }
 .list-stack { display: flex; flex-direction: column; gap: 5px; }
 .list-item, .download-item {
   background: var(--bg);

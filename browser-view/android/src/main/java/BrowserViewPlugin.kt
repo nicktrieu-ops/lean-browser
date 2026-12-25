@@ -19,11 +19,16 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
+import java.util.concurrent.Executor
 import kotlin.math.roundToInt
 
 @InvokeArg
@@ -45,6 +50,17 @@ class SetBoundsArgs {
     var height: Double = 0.0
 }
 
+@InvokeArg
+class SetProxyArgs {
+    var port: Int = 0
+}
+
+/** WebRTC finds its own way to other computers, past any proxy, and shows them the real address. */
+private const val BLOCK_WEBRTC = """
+for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"]) {
+  if (name in window) Object.defineProperty(window, name, { value: undefined });
+}"""
+
 @TauriPlugin
 class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     private val content: FrameLayout
@@ -52,6 +68,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
 
     private var page: WebView? = null
     private var script = ""
+    private var usesProxy = false
 
     private val fullscreenClient = FullscreenClient()
 
@@ -113,6 +130,31 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** The proxy applies to all web views of the app. The UI loads nothing from the network. */
+    @Command
+    fun setProxy(invoke: Invoke) {
+        val port = invoke.parseArgs(SetProxyArgs::class.java).port
+        activity.runOnUiThread {
+            val supported = WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            if (!supported) {
+                if (port == 0) invoke.resolve()
+                else invoke.reject("The VPN needs a newer Android System WebView. Update it in the Play Store.")
+                return@runOnUiThread
+            }
+            closePage()
+            usesProxy = port != 0
+            val executor = Executor { it.run() }
+            val done = Runnable { invoke.resolve() }
+            if (usesProxy) {
+                val config = ProxyConfig.Builder().addProxyRule("socks5://127.0.0.1:$port").build()
+                ProxyController.getInstance().setProxyOverride(config, executor, done)
+            } else {
+                ProxyController.getInstance().clearProxyOverride(executor, done)
+            }
+        }
+    }
+
     @Command
     fun hide(invoke: Invoke) = onPage(invoke) { setVisible(false) }
 
@@ -134,11 +176,17 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
+        closePage()
+    }
+
+    private fun closePage() {
+        if (fullscreenClient.isShowing) fullscreenClient.onHideCustomView()
         page?.let {
             (it.parent as? ViewGroup)?.removeView(it)
             it.destroy()
         }
         page = null
+        backCallback.remove()
     }
 
     private fun onPage(invoke: Invoke, action: (WebView) -> Unit) {
@@ -182,6 +230,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
+        if (usesProxy) WebViewCompat.addDocumentStartJavaScript(view, BLOCK_WEBRTC, setOf("*"))
         view.webViewClient = PageClient()
         view.webChromeClient = fullscreenClient
         content.addView(view)

@@ -27,6 +27,12 @@ pub async fn navigate(
         .await
 }
 
+/// Makes the next page load through the VPN's proxy, or directly for `None`. The page that is open
+/// closes, because it still has connections of the other kind.
+pub async fn set_proxy(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
+    app.browser_view().set_proxy(port).await
+}
+
 pub async fn set_bounds(app: &AppHandle, bounds: Bounds, visible: bool) -> Result<(), String> {
     app.browser_view().set_bounds(bounds.0, visible).await
 }

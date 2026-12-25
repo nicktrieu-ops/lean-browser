@@ -1,4 +1,5 @@
-//! The local SOCKS5 proxy (RFC 1928) that the web views connect to.
+//! The local SOCKS5 proxy (RFC 1928) that the web views connect to. The same port also speaks
+//! HTTP CONNECT, for the video downloader.
 
 use crate::engine::Command;
 use lean_browser_core::{IpNet, WireGuardProfile};
@@ -14,15 +15,28 @@ use tokio::time::timeout;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
+const MAX_HTTP_HEAD: usize = 16 * 1024;
+
 const VERSION: u8 = 5;
 const SUCCEEDED: u8 = 0;
 const NOT_ALLOWED: u8 = 2;
 const HOST_UNREACHABLE: u8 = 4;
 const COMMAND_NOT_SUPPORTED: u8 = 7;
 
-pub fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
+/// Opens the port, waiting a moment for an earlier tunnel that is still letting go of it.
+pub async fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
+    for _ in 0..20 {
+        if let Ok(listener) = bind(addr) {
+            return Ok(listener);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    bind(addr)
+}
+
+fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
     let socket = tokio::net::TcpSocket::new_v4()?;
-    // Lets `rebind` take the same port again. On Windows it would let another app take it.
+    // Lets the same port be opened again. On Windows it would let another app take it.
     #[cfg(unix)]
     socket.set_reuseaddr(true)?;
     socket.bind(addr)?;
@@ -46,9 +60,8 @@ pub async fn serve(mut listener: TcpListener, dialer: Dialer, rebind: Arc<Notify
         }
         drop(listener);
         listener = loop {
-            match bind(addr) {
-                Ok(listener) => break listener,
-                Err(_) => tokio::time::sleep(Duration::from_millis(200)).await,
+            if let Ok(listener) = listen(addr).await {
+                break listener;
             }
         };
     }
@@ -84,7 +97,11 @@ impl Dialer {
         // Addresses that the server does not route are refused. Going around the tunnel for
         // them would show the site the user's own address.
         let usable = addrs.into_iter().filter(|addr| {
-            let has_address = if addr.is_ipv4() { self.has_ipv4 } else { self.has_ipv6 };
+            let has_address = if addr.is_ipv4() {
+                self.has_ipv4
+            } else {
+                self.has_ipv6
+            };
             has_address && self.allowed.iter().any(|net| net.contains(*addr))
         });
         let mut error = NOT_ALLOWED;
@@ -131,12 +148,12 @@ enum Host {
 
 async fn handle(mut client: TcpStream, dialer: Dialer) -> io::Result<()> {
     client.set_nodelay(true)?;
-
-    // Greeting: version and the login methods on offer. Answer with "no login".
     let version = client.read_u8().await?;
     if version != VERSION {
-        return Err(ErrorKind::InvalidData.into());
+        return handle_http(client, version, dialer).await;
     }
+
+    // Greeting: the login methods on offer. Answer with "no login".
     let methods = client.read_u8().await?;
     client.read_exact(&mut vec![0; methods.into()]).await?;
     client.write_all(&[VERSION, 0]).await?;
@@ -176,4 +193,43 @@ async fn answer(client: &mut TcpStream, code: u8) -> io::Result<()> {
     client
         .write_all(&[VERSION, code, 0, 1, 0, 0, 0, 0, 0, 0])
         .await
+}
+
+/// The same for programs without SOCKS support, such as ffmpeg, using HTTP's CONNECT method. It
+/// covers https only: plain http is refused, so that it does not go around the tunnel unnoticed.
+async fn handle_http(mut client: TcpStream, first: u8, dialer: Dialer) -> io::Result<()> {
+    let mut head = vec![first];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > MAX_HTTP_HEAD {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        head.push(client.read_u8().await?);
+    }
+    let head = String::from_utf8(head).map_err(|_| ErrorKind::InvalidData)?;
+    let mut words = head.split(' ');
+    let target = match words.next() {
+        Some("CONNECT") => words.next().and_then(|t| t.rsplit_once(':')),
+        _ => None,
+    };
+    let Some((host, port)) = target.and_then(|(h, p)| Some((h, p.parse().ok()?))) else {
+        return client
+            .write_all(b"HTTP/1.1 501 Not Implemented\r\nContent-Length: 0\r\n\r\n")
+            .await;
+    };
+    let host = host.trim_matches(['[', ']']);
+    let host = host
+        .parse()
+        .map_or_else(|_| Host::Name(host.to_string()), Host::Addr);
+    match timeout(CONNECT_TIMEOUT, dialer.dial(host, port)).await {
+        Ok(Ok(mut site)) => {
+            client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await?;
+            tokio::io::copy_bidirectional(&mut client, &mut site).await?;
+            Ok(())
+        }
+        _ => {
+            client
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                .await
+        }
+    }
 }
