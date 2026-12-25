@@ -130,7 +130,7 @@ impl Tools {
         };
 
         Ok(Self {
-            ytdlp: ytdlp.join(program(builds.ytdlp)),
+            ytdlp: ytdlp.join(ytdlp_program(builds.ytdlp)),
             deno: deno.join(program("deno")),
             ffmpeg,
         })
@@ -144,7 +144,7 @@ fn get_ytdlp(folder: &Path, agent: &ureq::Agent, name: &str, progress: &dyn Fn(f
     let installed = fs::read_to_string(&current)
         .ok()
         .map(|name| folder.join(name))
-        .filter(|path| path.join(program(name)).exists());
+        .filter(|path| path.join(ytdlp_program(name)).exists());
     if let Some(path) = &installed {
         let age = fs::metadata(&current)
             .and_then(|m| m.modified())
@@ -239,6 +239,12 @@ fn install(to: &Path, fill: impl FnOnce(&Path) -> io::Result<()>) -> Result<(), 
 
 fn program(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// yt-dlp_win.zip holds yt-dlp.exe, and yt-dlp_win_arm64.zip holds yt-dlp_arm64.exe. For the other
+/// systems, the zip and the program have the same name.
+fn ytdlp_program(name: &str) -> String {
+    program(&name.replace("_win", ""))
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
