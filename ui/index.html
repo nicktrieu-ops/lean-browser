@@ -118,9 +118,10 @@
           <button class="icon-btn" id="open-external-btn" title="Open in system browser" aria-label="Open externally">
             <svg viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M10 14 20 4"/><path d="M20 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4H10"/></svg>
           </button>
-          <button class="icon-btn dl-btn" id="download-btn" title="Video Downloader" aria-label="Video Downloader">
+          <button class="icon-btn dl-btn" id="download-btn" title="Download the video in this tab" aria-label="Download the video in this tab">
             <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19.5h14"/></svg>
             <span class="live-dot hidden" id="media-dot"></span>
+            <span class="dl-percent hidden" id="download-percent"></span>
           </button>
         </div>
       </nav>
@@ -276,22 +277,29 @@
             </button>
           </div>
           <div class="panel-section">
-            <label class="field-label" for="video-url-input">URL</label>
-            <input id="video-url-input" class="text-input" type="text" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="Paste video or .m3u8 link" />
-            <div class="inline-row">
-              <select id="video-quality" class="select-input" aria-label="Video quality">
-                <option value="Best">Best</option>
-                <option value="P1080">1080p</option>
-                <option value="P720" selected>720p</option>
-                <option value="P480">480p</option>
-                <option value="AudioOnly">MP3</option>
-              </select>
-              <button class="primary-btn" id="start-download-btn">Download</button>
+            <button class="primary-btn full" id="download-tab-btn">Download the video in this tab</button>
+            <p class="hint" id="download-feedback" role="status"></p>
+            <label class="field-label" for="video-quality">Quality</label>
+            <select id="video-quality" class="select-input full">
+              <option value="Best">Best (may not open in every player)</option>
+              <option value="P1080" selected>1080p</option>
+              <option value="P720">720p</option>
+              <option value="P480">480p</option>
+              <option value="AudioOnly">Only the sound (MP3)</option>
+            </select>
+            <div class="field-label">Save to</div>
+            <div class="folder-row">
+              <span class="folder-path" id="download-folder">You choose it at the first download</span>
+              <button class="secondary-btn" id="download-folder-btn">Change</button>
             </div>
-            <p class="hint" id="media-detected-hint">Uses yt-dlp (8× fragments) + ffmpeg.</p>
+            <label class="field-label" for="video-url-input">Or paste a link</label>
+            <div class="folder-row">
+              <input id="video-url-input" class="text-input" type="text" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="https://" />
+              <button class="secondary-btn" id="start-download-btn">Download</button>
+            </div>
           </div>
           <div class="panel-section">
-            <div class="field-label">Queue</div>
+            <div class="field-label">Downloads</div>
             <div id="downloads-list" class="list-stack">
               <div class="empty-msg">No downloads yet.</div>
             </div>

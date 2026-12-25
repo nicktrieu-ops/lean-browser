@@ -1,0 +1,12 @@
+[package]
+name = "lean-browser-downloads"
+version = "0.1.0"
+edition = "2021"
+description = "Saves videos for LeanBrowser with yt-dlp, and gets yt-dlp and what it needs."
+
+[dependencies]
+flate2 = "1"
+lean-browser-core = { path = "../core" }
+sha2 = "0.11"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+zip = { version = "8", default-features = false, features = ["deflate"] }

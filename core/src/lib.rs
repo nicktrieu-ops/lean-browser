@@ -9,7 +9,8 @@ pub mod vpn;
 pub use adblock::{AdBlockStats, AdBlocker};
 pub use ads::Ad;
 pub use downloader::{
-    DetectedMedia, DownloadJob, DownloadManager, DownloadQuality, DownloadStatus, MediaKind,
+    Attempt, DetectedMedia, DownloadJob, DownloadManager, DownloadQuality, DownloadStatus, MediaKind,
+    PageVideo,
 };
 pub use openvpn::{Login, OpenVpnProfile};
 pub use servers::{Server, ServerList, BEST};

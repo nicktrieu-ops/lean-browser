@@ -175,22 +175,26 @@ async fn keep_servers_updated(app: AppHandle) {
     }
 }
 
-async fn update_servers(app: &AppHandle) -> Result<(), String> {
-    // With the VPN on, this goes through it like everything else, or not at all.
-    let port = app.state::<Vpn>().route()?;
-    let download = move || -> Result<String, ureq::Error> {
-        let proxy = match port {
-            Some(port) => Some(ureq::Proxy::new(&format!("http://127.0.0.1:{port}"))?),
-            None => ureq::Proxy::try_from_env(),
-        };
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .proxy(proxy)
-            .https_only(true)
-            .timeout_global(Some(Duration::from_secs(120)))
-            .build()
-            .into();
-        agent.get(SERVERS_URL).call()?.body_mut().read_to_string()
+/// For the app's own downloads. With the VPN on, they go through it like everything else, or not at
+/// all.
+pub fn agent(app: &AppHandle, timeout: Duration) -> Result<ureq::Agent, String> {
+    let proxy = match app.state::<Vpn>().route()? {
+        Some(port) => {
+            Some(ureq::Proxy::new(&format!("http://127.0.0.1:{port}")).map_err(|e| e.to_string())?)
+        }
+        None => ureq::Proxy::try_from_env(),
     };
+    Ok(ureq::Agent::config_builder()
+        .proxy(proxy)
+        .https_only(true)
+        .timeout_global(Some(timeout))
+        .build()
+        .into())
+}
+
+async fn update_servers(app: &AppHandle) -> Result<(), String> {
+    let agent = agent(app, Duration::from_secs(120))?;
+    let download = move || agent.get(SERVERS_URL).call()?.body_mut().read_to_string();
     let json = tauri::async_runtime::spawn_blocking(download)
         .await
         .map_err(|e| e.to_string())?

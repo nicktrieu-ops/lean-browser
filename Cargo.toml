@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "tunnel"]
+members = ["core", "downloads", "tunnel"]
 default-members = ["core"]
 exclude = ["src-tauri", "browser-view"]
 resolver = "2"
