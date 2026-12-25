@@ -18,20 +18,13 @@
     downloads: [],
     bookmarks: [
       { title: "Google", url: "https://www.google.com" },
-      { title: "DuckDuckGo", url: "https://duckduckgo.com" },
       { title: "Hacker News", url: "https://news.ycombinator.com" },
       { title: "GitHub", url: "https://github.com" },
     ],
     history: [],
-    searchEngine: "google",
   };
 
-  const searchEngines = {
-    google: { name: "Google", badge: "G", url: "https://www.google.com/search?q=" },
-    duckduckgo: { name: "DuckDuckGo", badge: "D", url: "https://duckduckgo.com/?q=" },
-    brave: { name: "Brave", badge: "B", url: "https://search.brave.com/search?q=" },
-  };
-  const engineOrder = ["google", "duckduckgo", "brave"];
+  const SEARCH_URL = "https://www.google.com/search?q=";
 
   async function call(cmd, args = {}) {
     if (isTauri) return tauriInvoke(cmd, args);
@@ -41,8 +34,7 @@
         if (!raw) return "about:blank";
         if (/^https?:\/\//.test(raw) || raw.startsWith("about:")) return raw;
         if (!raw.includes(" ") && raw.includes(".")) return `https://${raw}`;
-        const eng = searchEngines[local.searchEngine] || searchEngines.google;
-        return `${eng.url}${encodeURIComponent(raw).replace(/%20/g, "+")}`;
+        return `${SEARCH_URL}${encodeURIComponent(raw).replace(/%20/g, "+")}`;
       }
       case "check_adblock": {
         if (!local.adblockEnabled) return false;
@@ -277,12 +269,16 @@
     }
   }
 
+  function titleOf(url) {
+    return url === "about:blank" ? "New Tab" : url.replace(/^https?:\/\//, "").split("/")[0];
+  }
+
   async function navigate(rawInput) {
     const tab = currentTab();
     if (!tab) return;
     const resolved = await call("resolve_url", { input: rawInput });
     tab.url = resolved;
-    tab.title = resolved === "about:blank" ? "New Tab" : resolved.replace(/^https?:\/\//, "").split("/")[0];
+    tab.title = titleOf(resolved);
     tab.history = tab.history.slice(0, tab.index + 1);
     tab.history.push(resolved);
     tab.index = tab.history.length - 1;
@@ -309,6 +305,34 @@
   function showViewError(text) {
     els.viewError.textContent = text;
     els.viewError.classList.toggle("hidden", !text);
+  }
+
+  /** Counts the pages that the UI has opened. */
+  let opened = 0;
+  /** The address of the page before, which the page view may report until the next one starts. */
+  let addressBefore = null;
+  /** Set until the page view has been told to open the page of the tab. */
+  let opening = false;
+
+  /** Keeps the tab and the address bar on the page that links in the page have led to. */
+  async function followPage() {
+    const tab = currentTab();
+    if (document.hidden || opening || !tab || tab.url === "about:blank" || readerMode || loadPending) return;
+    const during = opened;
+    const url = await call("native_url");
+    if (during !== opened || tab !== currentTab() || !/^https?:/.test(url || "") || url === addressBefore) return;
+    addressBefore = null;
+    if (url === tab.url) return;
+    tab.url = url;
+    tab.title = titleOf(url);
+    if (document.activeElement !== els.urlInput) els.urlInput.value = url;
+    showBookmarked(tab);
+    renderTabs();
+    updateMediaDot();
+  }
+
+  function showBookmarked(tab) {
+    els.bookmarkBtn.textContent = local.bookmarks.some((b) => b.url === tab.url) ? "★" : "☆";
   }
 
   function syncViewport() {
@@ -347,12 +371,18 @@
           call("hide_native_webview").catch(() => {});
         } else {
           const r = getViewportRect();
+          const during = ++opened;
+          opening = true;
           call("navigate_native_webview", {
             url: tab.url,
             x: r.x,
             y: r.y,
             width: r.width,
             height: r.height,
+          }).then((before) => {
+            if (during !== opened) return;
+            addressBefore = before;
+            opening = false;
           }).catch((err) => {
             showViewError(String(err));
             setStatus(`Navigation error: ${err}`);
@@ -364,8 +394,7 @@
       }
     }
 
-    const isBookmarked = local.bookmarks.some((b) => b.url === tab.url);
-    els.bookmarkBtn.textContent = isBookmarked ? "★" : "☆";
+    showBookmarked(tab);
   }
 
   function getViewportRect() {
@@ -925,30 +954,7 @@
   $("sb-theme").addEventListener("click", toggleTheme);
   $("sb-settings").addEventListener("click", () => togglePanel("settings-panel"));
 
-  function setSearchEngine(key) {
-    if (!searchEngines[key]) return;
-    local.searchEngine = key;
-    const eng = searchEngines[key];
-    const dot = $("engine-dot");
-    const name = $("engine-name");
-    const sel = $("settings-engine-select");
-    if (dot) {
-      dot.className = `engine-dot ${key}`;
-      dot.textContent = eng.badge;
-    }
-    if (name) name.textContent = eng.name;
-    if (sel) sel.value = key;
-    els.urlInput.placeholder = `Search ${eng.name} or enter URL...`;
-    els.ntpSearchInput.placeholder = `Search ${eng.name} or type a URL...`;
-    setStatus(`Search engine set to ${eng.name}`);
-  }
-
   $("profile-btn")?.addEventListener("click", () => togglePanel("settings-panel"));
-  $("engine-cycle-btn")?.addEventListener("click", () => {
-    const idx = engineOrder.indexOf(local.searchEngine);
-    setSearchEngine(engineOrder[(idx + 1) % engineOrder.length]);
-  });
-  $("settings-engine-select")?.addEventListener("change", (e) => setSearchEngine(e.target.value));
 
   const urlClearBtn = $("url-clear-btn");
   if (urlClearBtn) {
@@ -1163,6 +1169,7 @@
   });
   $("ad-privacy-btn").addEventListener("click", () => call("show_ad_privacy").catch(() => {}));
   setInterval(showNextAd, AD_CHANGE_MS);
+  if (isTauri) setInterval(() => followPage().catch(() => {}), 500);
 
   els.paletteBackdrop.addEventListener("click", (e) => {
     if (e.target === els.paletteBackdrop) closePalette();

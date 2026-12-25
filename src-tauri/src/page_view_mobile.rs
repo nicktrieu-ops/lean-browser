@@ -41,6 +41,11 @@ pub async fn hide(app: &AppHandle) -> Result<(), String> {
     app.browser_view().hide().await
 }
 
+/// The address of the open page, which changes as the user follows links.
+pub async fn url(app: &AppHandle) -> Option<String> {
+    app.browser_view().url().await
+}
+
 pub async fn back(app: &AppHandle) -> Result<(), String> {
     app.browser_view().back().await
 }

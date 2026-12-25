@@ -142,6 +142,11 @@ pub async fn hide(app: &AppHandle) -> Result<(), String> {
     view(app).map_or(Ok(()), |w| w.hide().map_err(|e| e.to_string()))
 }
 
+/// The address of the open page, which changes as the user follows links.
+pub async fn url(app: &AppHandle) -> Option<String> {
+    view(app)?.url().ok().map(Into::into)
+}
+
 pub async fn back(app: &AppHandle) -> Result<(), String> {
     eval(app, "window.history.back()")
 }

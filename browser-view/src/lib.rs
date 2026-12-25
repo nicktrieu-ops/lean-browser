@@ -39,6 +39,11 @@ struct SetBoundsArgs {
     bounds: Bounds,
 }
 
+#[derive(Deserialize)]
+struct PageUrl {
+    url: Option<String>,
+}
+
 #[derive(Serialize)]
 struct SetProxyArgs {
     /// Port of a SOCKS5 proxy on this device, 0 for none.
@@ -88,6 +93,14 @@ impl<R: Runtime> BrowserView<R> {
 
     pub async fn hide(&self) -> Result<(), String> {
         self.run("hide", ()).await
+    }
+
+    pub async fn url(&self) -> Option<String> {
+        self.0
+            .run_mobile_plugin_async::<PageUrl>("url", ())
+            .await
+            .ok()?
+            .url
     }
 
     pub async fn back(&self) -> Result<(), String> {

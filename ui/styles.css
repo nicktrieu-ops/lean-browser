@@ -496,33 +496,27 @@ svg {
   height: 34px;
   padding: 0 10px 0 6px;
   border-radius: 8px;
-  border: none;
   background: var(--hover);
   color: var(--text);
   font-size: 12px;
   font-weight: 500;
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
 }
-.engine-chip:hover { background: var(--active); }
 .engine-dot {
   width: 20px;
   height: 20px;
   border-radius: 5px;
-  background: var(--active);
-  color: var(--text);
+  background: #3b82f6;
+  color: #fff;
   font-size: 11px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-.engine-dot.google { background: #3b82f6; color: #fff; }
-.engine-dot.duckduckgo { background: #ea580c; color: #fff; }
-.engine-dot.brave { background: #dc2626; color: #fff; }
 
 .ntp-search input {
   flex: 1;

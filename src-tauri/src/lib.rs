@@ -53,6 +53,7 @@ fn build_cosmetic_inject_js(css: &str) -> String {
     )
 }
 
+/// Returns the address of the page that was open before.
 #[tauri::command]
 async fn navigate_native_webview(
     app: AppHandle,
@@ -62,7 +63,7 @@ async fn navigate_native_webview(
     y: f64,
     width: f64,
     height: f64,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let url = Url::parse(&url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
     app.state::<Vpn>().route()?;
     let (enabled, cosmetic_css) = {
@@ -74,7 +75,14 @@ async fn navigate_native_webview(
     } else {
         String::new()
     };
-    page_view::navigate(&app, url, &inject_js, Bounds::new(x, y, width, height)).await
+    let before = page_view::url(&app).await;
+    page_view::navigate(&app, url, &inject_js, Bounds::new(x, y, width, height)).await?;
+    Ok(before)
+}
+
+#[tauri::command]
+async fn native_url(app: AppHandle) -> Option<String> {
+    page_view::url(&app).await
 }
 
 #[tauri::command]
@@ -224,6 +232,7 @@ pub fn run() {
             navigate_native_webview,
             sync_native_webview_bounds,
             hide_native_webview,
+            native_url,
             native_back,
             native_forward,
             native_reload,
