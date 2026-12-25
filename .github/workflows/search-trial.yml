@@ -1,0 +1,44 @@
+name: Mac search trial
+on:
+  push:
+    branches: [claude/project-thread-779aj7]
+    paths: [.github/workflows/search-trial.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  search:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-x86_64-apple-darwin
+          run-id: 51806267162
+          github-token: ${{ github.token }}
+      - name: Search in the app and read the screen
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" ./*_x64.dmg
+          cp -R "$RUNNER_TEMP/dmg/LeanBrowser.app" /Applications/
+          app=/Applications/LeanBrowser.app/Contents/MacOS/lean-browser
+          cat > ocr.swift <<'S'
+          import Vision
+          import AppKit
+          let image = NSImage(contentsOfFile: CommandLine.arguments[1])!
+          let request = VNRecognizeTextRequest()
+          try VNImageRequestHandler(cgImage: image.cgImage(forProposedRect: nil, context: nil, hints: nil)!).perform([request])
+          for r in request.results ?? [] { print("  |", r.topCandidates(1).first?.string ?? "") }
+          S
+          swiftc ocr.swift -o ocr
+          look() { screencapture -x "$1.png"; echo "SCREEN $1"; ./ocr "$1.png"; }
+          for case in "https://example.com/" "https://www.google.com/search?q=lean+browser" "https://duckduckgo.com/?q=lean+browser"; do
+            echo "OPEN $case"
+            "$app" "$case" > app.log 2>&1 & pid=$!
+            sleep 20; look "arg"; kill $pid; wait $pid || true; tail -5 app.log
+          done
+          echo "TYPED search"
+          "$app" > app.log 2>&1 & pid=$!
+          sleep 10; look start
+          osascript -e 'tell application "System Events"' -e 'set frontmost of (first process whose unix id is '$pid') to true' -e 'delay 1' -e 'keystroke "l" using command down' -e 'delay 1' -e 'keystroke "lean browser"' -e 'key code 36' -e 'end tell' || echo "typing was refused"
+          sleep 15; look typed
+          kill $pid || true; tail -5 app.log
