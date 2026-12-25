@@ -328,6 +328,7 @@
     if (document.activeElement !== els.urlInput) els.urlInput.value = url;
     showBookmarked(tab);
     renderTabs();
+    updateMediaDot();
   }
 
   function showBookmarked(tab) {
