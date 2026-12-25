@@ -188,9 +188,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: ${{ env.TAURI_CLI }}
+      # The prebuilt Mac binary is Intel only, and Homebrew refuses to install packages for it here.
+      - run: cargo install --locked "$TAURI_CLI"
 
       - name: Create the Xcode project
         run: |
