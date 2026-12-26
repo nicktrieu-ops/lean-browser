@@ -10,7 +10,7 @@ mod transport;
 mod wrap;
 
 use crate::link::Network;
-use lean_browser_core::openvpn::{OpenVpnProfile, UnrelatedServers};
+use lean_browser_core::openvpn::{OpenVpnProfile, Remote, UnrelatedServers};
 use rustls::ClientConfig;
 use session::{Failure, Session};
 use std::collections::VecDeque;
@@ -31,6 +31,8 @@ const HEAD_START_OF_CHOSEN: Duration = Duration::from_secs(4);
 /// After this many without success, the rest follow faster.
 const PATIENT_TRIES: usize = 8;
 const SHORT_HEAD_START: Duration = Duration::from_millis(500);
+/// Counted as the speed of a server that has none in the list, in bits per second.
+const UNKNOWN_SPEED: u64 = 1_000_000;
 
 type Connecting = Pin<Box<dyn Future<Output = Result<Session, String>> + Send>>;
 
@@ -62,7 +64,7 @@ impl OpenVpn {
         }
         let tls = tls::client_config(profile)?;
         let profile = Arc::new(profile.clone());
-        let session = match try_servers(&profile, &tls).await {
+        let session = match try_servers(&profile, &tls, None).await {
             Ok(session) => session,
             Err(Failure::Refused(why) | Failure::Lost(why)) => return Err(why),
         };
@@ -77,11 +79,15 @@ impl OpenVpn {
 
     fn reconnect(&mut self) {
         let (profile, tls) = (self.profile.clone(), self.tls.clone());
+        let last = match &self.state {
+            State::Connected(session) => Some(session.server().to_string()),
+            _ => None,
+        };
         // Also drops the old session, which tells the server.
         self.state = State::Connecting(Box::pin(async move {
             let mut wait = RETRY;
             loop {
-                match try_servers(&profile, &tls).await {
+                match try_servers(&profile, &tls, last.as_deref()).await {
                     Ok(session) => return Ok(session),
                     Err(Failure::Refused(why)) => return Err(why),
                     Err(Failure::Lost(_)) => tokio::time::sleep(wait).await,
@@ -185,6 +191,7 @@ fn network(session: &Session) -> Network {
 async fn try_servers(
     profile: &Arc<OpenVpnProfile>,
     tls: &Arc<ClientConfig>,
+    last: Option<&str>,
 ) -> Result<Session, Failure> {
     let mut remotes: Vec<_> = profile.remotes.iter().collect();
     if profile.random {
@@ -193,7 +200,7 @@ async fn try_servers(
         }
     }
     if let Some(servers) = &profile.unrelated_servers {
-        return first_to_work(profile, servers, tls).await;
+        return first_to_work(profile, servers, tls, last).await;
     }
     let mut failure = Failure::Lost("The profile has no server".into());
     for remote in remotes {
@@ -206,15 +213,42 @@ async fn try_servers(
     Err(failure)
 }
 
+/// The order in which to try unrelated servers: the chosen one, then the last one used, since a new
+/// one means a new address for the user, then the others at random. One that is twice as fast is
+/// twice as likely to come first.
+fn in_turn(remotes: &[Remote], servers: &UnrelatedServers, last: Option<&str>) -> Vec<Remote> {
+    let mut order: Vec<_> = remotes
+        .iter()
+        .enumerate()
+        .map(|(i, remote)| {
+            let speed = servers.speeds.get(i).copied().unwrap_or(0);
+            // How long a wait at random takes that ends sooner the faster the server is.
+            let wait = -(1.0 - rand::random::<f64>()).ln() / speed.max(UNKNOWN_SPEED) as f64;
+            let rank = match i {
+                0 if servers.prefer_first => 0,
+                _ if last == Some(remote.to_string().as_str()) => 1,
+                _ => 2,
+            };
+            (rank, wait, remote)
+        })
+        .collect();
+    order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    order
+        .into_iter()
+        .map(|(.., remote)| remote.clone())
+        .collect()
+}
+
 /// Tries unrelated servers, a few at a time, until one accepts this client and leads to the internet.
 async fn first_to_work(
     profile: &Arc<OpenVpnProfile>,
     servers: &UnrelatedServers,
     tls: &Arc<ClientConfig>,
+    last: Option<&str>,
 ) -> Result<Session, Failure> {
     // Dropping this ends the attempts that are still going.
     let mut attempts = JoinSet::new();
-    let mut remotes = profile.remotes.iter().cloned();
+    let mut remotes = in_turn(&profile.remotes, servers, last).into_iter();
     for tried in 0.. {
         let next = remotes.next();
         let last = next.is_none();
@@ -247,4 +281,51 @@ async fn first_to_work(
         }
     }
     unreachable!("the last round returns")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lean_browser_core::{ServerList, BEST};
+    use std::collections::HashMap;
+
+    fn order(profile: &OpenVpnProfile, last: Option<&str>) -> Vec<String> {
+        let servers = profile.unrelated_servers.as_ref().unwrap();
+        let order = in_turn(&profile.remotes, servers, last);
+        order.iter().map(Remote::to_string).collect()
+    }
+
+    #[test]
+    fn spreads_users_across_the_servers() {
+        let list = ServerList::default();
+        let profile = list.profile(BEST).unwrap();
+        let users = 5000;
+        let mut first = HashMap::new();
+        for _ in 0..users {
+            let order = order(&profile, None);
+            assert_eq!(order.len(), profile.remotes.len());
+            *first.entry(order[0].clone()).or_insert(0) += 1;
+        }
+        let total: u64 = list.servers().iter().map(|s| s.speed).sum();
+        for (server, remote) in list.servers().iter().zip(&profile.remotes) {
+            let share = *first.get(&remote.to_string()).unwrap_or(&0) as f64 / users as f64;
+            let fair = server.speed as f64 / total as f64;
+            assert!((share - fair).abs() < 0.03, "{remote}: {share}, not {fair}");
+        }
+    }
+
+    #[test]
+    fn starts_with_the_chosen_server_then_the_last_one() {
+        let list = ServerList::default();
+        let best = list.profile(BEST).unwrap();
+        let last = best.remotes[40].to_string();
+        assert_eq!(order(&best, Some(&last))[0], last);
+
+        let chosen = list.profile(&list.servers()[7].name).unwrap();
+        let last = chosen.remotes[5].to_string();
+        for _ in 0..50 {
+            let order = order(&chosen, Some(&last));
+            assert_eq!(order[..2], [chosen.remotes[0].to_string(), last.clone()]);
+        }
+    }
 }

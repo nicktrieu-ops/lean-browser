@@ -274,6 +274,7 @@ fn unrelated(config: &str) -> VpnProfile {
     openvpn.unrelated_servers = Some(UnrelatedServers {
         site: "lean.vpn:80".into(),
         prefer_first: false,
+        speeds: Vec::new(),
         none_works: "None works".into(),
     });
     profile
