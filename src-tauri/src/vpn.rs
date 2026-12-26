@@ -21,6 +21,8 @@ const RETRY: Duration = Duration::from_secs(5);
 const SERVERS_URL: &str = "https://raw.githubusercontent.com/9xN/auto-ovpn/main/json/data.json";
 const UPDATE_SERVERS_EVERY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const CHECK_AGAIN: Duration = Duration::from_secs(60 * 60);
+/// After a failed download. Doubles each time, up to `CHECK_AGAIN`.
+const RETRY_DOWNLOAD: Duration = Duration::from_secs(10);
 const DOWNLOAD_LIMIT: Duration = Duration::from_secs(120);
 /// While someone waits for the VPN to connect.
 const SHORT_DOWNLOAD_LIMIT: Duration = Duration::from_secs(20);
@@ -186,6 +188,7 @@ pub fn restore(app: &AppHandle) {
 
 /// Gets the current list of free servers once a week, while the app runs.
 async fn keep_servers_updated(app: AppHandle) {
+    let mut retry = RETRY_DOWNLOAD;
     loop {
         let age = std::fs::metadata(servers_file(&app))
             .and_then(|m| m.modified())
@@ -193,8 +196,12 @@ async fn keep_servers_updated(app: AppHandle) {
         if !age.is_ok_and(|age| age < UPDATE_SERVERS_EVERY) {
             if let Err(error) = update_servers(&app, DOWNLOAD_LIMIT, None).await {
                 eprintln!("Could not update the VPN servers: {error}");
+                tokio::time::sleep(retry).await;
+                retry = (retry * 2).min(CHECK_AGAIN);
+                continue;
             }
         }
+        retry = RETRY_DOWNLOAD;
         tokio::time::sleep(CHECK_AGAIN).await;
     }
 }
