@@ -110,8 +110,11 @@ pub struct OpenVpnProfile {
 pub struct UnrelatedServers {
     /// `host:port` of a site. A server counts only once it can be reached through it.
     pub site: String,
-    /// Give the first server a real chance before the others are tried as well.
+    /// Start with the first server, and give it a real chance before the others are tried as well.
     pub prefer_first: bool,
+    /// Of each server, in bits per second. The faster ones are more likely to be tried early, but
+    /// not always the same ones, so that the users spread across them.
+    pub speeds: Vec<u64>,
     /// What to say when none of them works.
     pub none_works: String,
 }
