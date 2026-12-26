@@ -243,6 +243,7 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           SMOKE_HOST: 10.0.2.2 # This machine, seen from the emulator.
+          SMOKE_TIMEOUT: 180 # A slow emulator can take a minute to show the app.
           SMOKE_SCREENSHOT: adb exec-out screencap -p > screenshot.png
         with:
           api-level: 35
