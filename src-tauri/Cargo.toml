@@ -53,3 +53,9 @@ lean-browser-downloads = { path = "../downloads" }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-browser-view = { path = "../browser-view" }
+
+# Smaller, faster, and without the names from the source code.
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1
