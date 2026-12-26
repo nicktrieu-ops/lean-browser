@@ -104,8 +104,8 @@ LeanBrowser is free and earns from partner links, which are marked as such. Noth
 - **Tiles:** up to 6 extra tiles on the start page.
 
 Both come from `ui/partners.json`, and nothing shows while it is empty. Apps look for a newer list on GitHub Pages at
-every launch, and use the one they were built with if there is none. Pages does not work for a private repository on
-GitHub's free plan, so until the list has another public address, a change needs a new release. The link needs to be the one
+every launch, and use the one they were built with if there is none. The Pages workflow publishes it from `main`. That
+does not work while the repository is private on GitHub's free plan, and a change then needs a new release. The link needs to be the one
 that the partner gave LeanBrowser, or it earns nothing:
 ```json
 {
