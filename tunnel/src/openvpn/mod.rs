@@ -2,6 +2,7 @@
 //! when that ends.
 
 mod keys;
+mod probe;
 mod session;
 mod settings;
 mod tls;
@@ -9,7 +10,7 @@ mod transport;
 mod wrap;
 
 use crate::link::Network;
-use lean_browser_core::openvpn::OpenVpnProfile;
+use lean_browser_core::openvpn::{OpenVpnProfile, UnrelatedServers};
 use rustls::ClientConfig;
 use session::{Failure, Session};
 use std::collections::VecDeque;
@@ -23,7 +24,12 @@ use tokio::task::JoinSet;
 const RETRY: Duration = Duration::from_secs(3);
 const RETRY_AT_MOST: Duration = Duration::from_secs(30);
 /// How long one of several unrelated servers may take before the next one is tried as well.
-const HEAD_START: Duration = Duration::from_secs(2);
+const HEAD_START: Duration = Duration::from_secs(1);
+/// The same for the server that the user chose. Those far away take a few seconds.
+const HEAD_START_OF_CHOSEN: Duration = Duration::from_secs(6);
+/// After this many without success, the rest follow faster.
+const PATIENT_TRIES: usize = 8;
+const SHORT_HEAD_START: Duration = Duration::from_millis(500);
 
 type Connecting = Pin<Box<dyn Future<Output = Result<Session, String>> + Send>>;
 
@@ -88,6 +94,10 @@ impl OpenVpn {
         match result {
             Ok(()) => {}
             Err(Failure::Lost(_)) => self.reconnect(),
+            // Another one may not.
+            Err(Failure::Refused(_)) if self.profile.unrelated_servers.is_some() => {
+                self.reconnect()
+            }
             Err(Failure::Refused(why)) => self.state = State::Refused(why),
         }
     }
@@ -181,8 +191,8 @@ async fn try_servers(
             remotes.swap(i, rand::random_range(0..=i));
         }
     }
-    if profile.unrelated_servers && remotes.len() > 1 {
-        return first_to_answer(profile, tls).await;
+    if let Some(servers) = &profile.unrelated_servers {
+        return first_to_work(profile, servers, tls).await;
     }
     let mut failure = Failure::Lost("The profile has no server".into());
     for remote in remotes {
@@ -195,34 +205,38 @@ async fn try_servers(
     Err(failure)
 }
 
-/// Tries unrelated servers, a few at a time, until one accepts this client.
-async fn first_to_answer(
+/// Tries unrelated servers, a few at a time, until one accepts this client and leads to the internet.
+async fn first_to_work(
     profile: &Arc<OpenVpnProfile>,
+    servers: &UnrelatedServers,
     tls: &Arc<ClientConfig>,
 ) -> Result<Session, Failure> {
     // Dropping this ends the attempts that are still going.
     let mut attempts = JoinSet::new();
     let mut remotes = profile.remotes.iter().cloned();
-    loop {
+    for tried in 0.. {
         let next = remotes.next();
         let last = next.is_none();
         if let Some(remote) = next {
-            let (profile, tls) = (profile.clone(), tls.clone());
+            let (profile, tls, site) = (profile.clone(), tls.clone(), servers.site.clone());
             attempts.spawn(async move {
                 let login = profile.login.clone();
-                Session::connect(profile, &remote, login, tls).await
+                let mut session = Session::connect(profile, &remote, login, tls).await?;
+                probe::reach(&mut session, &site).await?;
+                Ok::<_, Failure>(session)
             });
         }
-        let head_start = tokio::time::sleep(HEAD_START);
+        let head_start = tokio::time::sleep(match tried {
+            0 if servers.prefer_first => HEAD_START_OF_CHOSEN,
+            0..PATIENT_TRIES => HEAD_START,
+            _ => SHORT_HEAD_START,
+        });
         tokio::pin!(head_start);
         loop {
             tokio::select! {
                 done = attempts.join_next() => match done {
                     Some(Ok(Ok(session))) => return Ok(session),
-                    None if last => {
-                        let why = "None of the servers answered. Check that this network allows VPNs.";
-                        return Err(Failure::Lost(why.into()));
-                    }
+                    None if last => return Err(Failure::Lost(servers.none_works.clone())),
                     // This one is out. Have the next one take its place right away.
                     _ if !last => break,
                     _ => {}
@@ -231,4 +245,5 @@ async fn first_to_answer(
             }
         }
     }
+    unreachable!("the last round returns")
 }

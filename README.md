@@ -45,13 +45,17 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 
 ## VPN
 The VPN uses OpenVPN. Open the VPN panel and press Connect: "Best available server" takes the first free server that
-answers, or choose a country and server yourself. To use your own provider or server, add its `.ovpn` file. If that names
+works, or choose a country and server yourself. To use your own provider or server, add its `.ovpn` file. If that names
 other files, such as `ca.crt`, choose them together with it.
 
 - **Free servers.** They come from [VPN Gate](https://www.vpngate.net), a project of the University of Tsukuba, as
   collected by [9xN/auto-ovpn](https://github.com/9xN/auto-ovpn). Volunteers run them. Whoever runs one can see which
   sites you visit, and may keep records. Their files also accept any server with a certificate from Let's Encrypt, so
   someone in control of your network could pose as one. Sites that use https stay encrypted either way.
+- **Servers that don't work.** Volunteers' servers come and go. A free server counts as connected only once Google can be
+  reached through it. If yours doesn't work or goes away, another one in the same country takes over, and the panel says
+  which one is in use. If none works while you connect, the app gets the latest list and tries once more.
+- **Changing servers.** Choose another one while the VPN is on. The old one stays in use until the new one works.
 - **Updates.** The app gets the current list from GitHub by itself once a week, through the VPN if that is on. It only
   takes addresses from it, no other settings. `node tests/update-servers.mjs` refreshes the list that ships with the app.
 - It covers the pages and video downloads in LeanBrowser, not other apps. "Open in system browser" goes outside it.

@@ -8,6 +8,9 @@
 //
 //   node tests/ovpnserver.mjs -port 1194 -conf client.ovpn [-host 127.0.0.1] [-mode crypt]
 //
+// Servers with the same -keys name share their keys, so one profile fits them all. With -nowhere,
+// clients can connect but reach nothing.
+//
 // Needs openvpn and openssl, on Linux or macOS, and admin rights, which it asks sudo for. It
 // prints READY once clients can connect, and ends when its input closes.
 import { execFileSync, spawn } from "node:child_process";
@@ -38,7 +41,7 @@ const mode = flag("-mode", "crypt");
 const ip = `10.77.${port % 256}.1`;
 
 // The keys stay between runs, so that a server can be restarted.
-const dir = join(tmpdir(), `lean-ovpn-${port}-${mode}`);
+const dir = join(tmpdir(), `lean-ovpn-${flag("-keys", `${port}-${mode}`)}`);
 const file = (name) => join(dir, name);
 const text = (name) => readFileSync(file(name), "utf8").trim();
 const run = (command, ...args) => execFileSync(command, args, { cwd: dir, stdio: "pipe" });
@@ -93,7 +96,8 @@ const modes = {
 };
 const { server, client } = modes[mode];
 
-writeFileSync(file("server.conf"), [
+const serverConf = file(`server-${port}.conf`);
+writeFileSync(serverConf, [
   "dev tun",
   `port ${port}`,
   `server 10.77.${port % 256}.0 255.255.255.0`,
@@ -116,7 +120,7 @@ if (conf) {
   chmodSync(conf, 0o644);
 }
 
-const openvpn = spawn("openvpn", ["--config", file("server.conf")], { stdio: ["ignore", "pipe", "inherit"] });
+const openvpn = spawn("openvpn", ["--config", serverConf], { stdio: ["ignore", "pipe", "inherit"] });
 const stop = () => openvpn.kill();
 openvpn.on("error", (err) => {
   console.error(err.message);
@@ -140,6 +144,7 @@ setInterval(() => fetch("/report?size=" + innerWidth + "x" + innerHeight), 500)
 </script>`;
 
 async function serve() {
+  if (process.argv.includes("-nowhere")) return console.log("READY");
   const dns = createSocket("udp4");
   dns.on("message", (query, from) => dns.send(answer(query), from.port, from.address));
   await new Promise((done) => dns.bind(53, ip, done));

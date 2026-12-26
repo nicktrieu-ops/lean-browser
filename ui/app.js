@@ -877,13 +877,25 @@
     const isConnected = state === "Connected";
     const color = isConnected ? "green" : isOn || state === "Connecting" ? "amber" : "gray";
     const blocked = "Pages stay blocked until the VPN is back or you turn it off.";
+    const isFree = !status.profiles.includes(status.active_profile || els.vpnProfileSelect.value);
+    const searching = isFree ? "Looking for a server that works. This can take a minute." : "Waiting for the server to answer";
+    const renew = isFree ? " Turning it off and connecting again gets the latest list of servers." : "";
     // With "Best available server", this says which one it turned out to be.
-    const through = status.servers.find((s) => s.name.endsWith(` ${info?.endpoint}`))?.name || status.active_profile;
+    const through = status.servers.find((s) => s.name.endsWith(` ${info?.endpoint}`))?.name || (isFree && info?.endpoint) || status.active_profile;
+    const replaced = isOn && isFree && ![BEST_SERVER, through].includes(status.active_profile);
     const [title, text] = {
-      Connected: ["Connected", `Pages in LeanBrowser go through ${vpnLabel(through)}`],
-      Connecting: ["Connecting…", isOn ? blocked : "Waiting for the server to answer"],
-      Reconnecting: ["Reconnecting…", `The server stopped answering. ${blocked}`],
-      Error: ["Not connected", isOn ? `${detail} ${blocked}` : detail],
+      Connected: [
+        "Connected",
+        `Pages in LeanBrowser go through ${vpnLabel(through)}${
+          replaced ? `, because ${vpnLabel(status.active_profile)} isn't working` : ""
+        }`,
+      ],
+      Connecting: ["Connecting…", isOn ? `${searching.replace(/\.?$/, ".")} ${blocked}` : searching],
+      Reconnecting: [
+        "Reconnecting…",
+        `The server stopped answering. ${isFree ? "Looking for another one. " : ""}${blocked}`,
+      ],
+      Error: ["Not connected", isOn ? `${detail} ${blocked}${renew}` : detail],
       Disconnected: ["Off", "Sites see your own IP address"],
     }[state];
 
@@ -944,7 +956,21 @@
       }
       if (changed && !(await changeVpn("set_vpn_login", { name, username, password }, "VPN sign-in saved"))) return;
     }
-    if (await changeVpn("connect_vpn", { name }, `VPN connected: ${vpnLabel(name)}`)) els.vpnPassword.value = "";
+    if (await changeVpn("connect_vpn", { name }, "VPN connected")) els.vpnPassword.value = "";
+  }
+
+  /** Changes the server while the VPN is on. The old one stays in use until the new one works. */
+  async function switchVpn(name) {
+    if (vpnStatus.logins[name] === "") {
+      els.vpnFeedback.textContent = `Turn the VPN off to enter the sign-in for ${name}.`;
+    } else {
+      const done = connectVpn(name);
+      els.vpnFeedback.textContent = `Switching to ${vpnLabel(name)}…`;
+      await done;
+      if (vpnStatus.active_profile === name) els.vpnFeedback.textContent = "";
+    }
+    if (vpnStatus.active_profile) els.vpnProfileSelect.value = vpnStatus.active_profile;
+    renderVpnLogin(true);
   }
 
   /** Some .ovpn files name other files, such as ca.crt. Puts those that were chosen with it inside. */
@@ -976,7 +1002,7 @@
     els.vpnFeedback.textContent = "";
     try {
       const change = call(command, args);
-      if (command === "connect_vpn") {
+      if (command === "connect_vpn" && vpnState(vpnStatus)[0] !== "Connected") {
         renderVpnStatus({ ...vpnStatus, state: "Connecting" });
       }
       renderVpnStatus(await change);
@@ -985,7 +1011,8 @@
     } catch (err) {
       await refreshVpnStatus();
       // A failed connection is already explained next to the button.
-      if (vpnState(vpnStatus)[0] !== "Error") els.vpnFeedback.textContent = err.message || String(err);
+      const why = err.message || String(err);
+      if (vpnState(vpnStatus)[0] !== "Error" && why !== "Cancelled") els.vpnFeedback.textContent = why;
       return false;
     }
   }
@@ -1541,7 +1568,11 @@
     els.vpnFeedback.textContent = `Saved "${name}". ${next}`;
   });
 
-  els.vpnProfileSelect.addEventListener("change", () => renderVpnLogin(true));
+  els.vpnProfileSelect.addEventListener("change", () => {
+    const name = els.vpnProfileSelect.value;
+    renderVpnLogin(true);
+    if (vpnStatus.active_profile && vpnStatus.active_profile !== name) switchVpn(name);
+  });
 
   els.vpnRemoveBtn.addEventListener("click", () => {
     const name = els.vpnProfileSelect.value;
