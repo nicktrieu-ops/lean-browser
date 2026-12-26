@@ -25,8 +25,9 @@ const RETRY: Duration = Duration::from_secs(3);
 const RETRY_AT_MOST: Duration = Duration::from_secs(30);
 /// How long one of several unrelated servers may take before the next one is tried as well.
 const HEAD_START: Duration = Duration::from_secs(1);
-/// The same for the server that the user chose. Those far away take a few seconds.
-const HEAD_START_OF_CHOSEN: Duration = Duration::from_secs(6);
+/// The same for the server that the user chose. Working ones took up to 3 seconds from the other
+/// side of the world, and broken ones often take 6 to say so.
+const HEAD_START_OF_CHOSEN: Duration = Duration::from_secs(4);
 /// After this many without success, the rest follow faster.
 const PATIENT_TRIES: usize = 8;
 const SHORT_HEAD_START: Duration = Duration::from_millis(500);
