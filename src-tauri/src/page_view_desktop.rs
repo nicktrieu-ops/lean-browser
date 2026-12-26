@@ -1,14 +1,20 @@
-//! The web page area on Windows, macOS and Linux: a second webview inside the main window.
+//! The web page area on Windows, macOS and Linux: one more webview inside the main window per tab.
 
 use crate::vpn::Vpn;
+use crate::AppState;
 use lean_browser_core::downloader::PAGE_SCAN;
 use lean_browser_core::PageVideo;
+use serde::Serialize;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::webview::WebviewBuilder;
-use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
+};
+use tauri_plugin_opener::OpenerExt;
 
-const BROWSER_VIEW_LABEL: &str = "browser-view";
+const TAB_PREFIX: &str = "tab-";
 
 pub struct Bounds {
     position: LogicalPosition<f64>,
@@ -24,8 +30,35 @@ impl Bounds {
     }
 }
 
+/// The tab that is showing. 0 is none.
+static CURRENT: AtomicU32 = AtomicU32::new(0);
+
+/// What happens in a tab, for the interface.
+#[derive(Clone, Serialize)]
+struct PageEvent {
+    tab: u32,
+    kind: &'static str,
+    value: String,
+}
+
+fn tell(app: &AppHandle, tab: u32, kind: &'static str, value: impl Into<String>) {
+    let value = value.into();
+    let _ = app.emit_to("main", "page", PageEvent { tab, kind, value });
+}
+
+fn label(tab: u32) -> String {
+    format!("{TAB_PREFIX}{tab}")
+}
+
 fn view(app: &AppHandle) -> Option<Webview> {
-    app.get_webview(BROWSER_VIEW_LABEL)
+    app.get_webview(&label(CURRENT.load(Ordering::SeqCst)))
+}
+
+fn tabs(app: &AppHandle) -> impl Iterator<Item = Webview> {
+    app.webviews()
+        .into_iter()
+        .filter(|(label, _)| label.starts_with(TAB_PREFIX))
+        .map(|(_, webview)| webview)
 }
 
 fn place(webview: &Webview, bounds: Bounds) -> tauri::Result<()> {
@@ -35,40 +68,174 @@ fn place(webview: &Webview, bounds: Bounds) -> tauri::Result<()> {
     })
 }
 
-pub async fn navigate(
+/// Shows a tab, which keeps its page while other tabs are in front. `load` opens `url` also when
+/// the tab has a page already.
+pub async fn show(
     app: &AppHandle,
+    tab: u32,
+    url: Url,
+    load: bool,
+    inject_js: &str,
+    bounds: Bounds,
+) -> Result<(), String> {
+    CURRENT.store(tab, Ordering::SeqCst);
+    let open = view(app);
+    if let Some(webview) = &open {
+        if load {
+            webview.navigate(url.clone()).map_err(|e| e.to_string())?;
+        }
+        let _ = place(webview, bounds);
+        let _ = webview.show();
+        let _ = webview.set_focus();
+    } else {
+        create(app, tab, url, inject_js, bounds)?;
+    }
+    for other in tabs(app).filter(|other| other.label() != label(tab)) {
+        let _ = other.hide();
+    }
+    Ok(())
+}
+
+fn create(
+    app: &AppHandle,
+    tab: u32,
     url: Url,
     inject_js: &str,
     bounds: Bounds,
 ) -> Result<(), String> {
-    if let Some(webview) = view(app) {
-        let _ = place(&webview, bounds);
-        let _ = webview.show();
-        webview.navigate(url).map_err(|e| e.to_string())?;
-        if !inject_js.is_empty() {
-            let _ = webview.eval(inject_js);
-        }
-        return Ok(());
-    }
-
     let window = app
         .get_window("main")
         .ok_or_else(|| "Main window not found".to_string())?;
+    let route = app.state::<Vpn>().route()?;
+    let through_vpn = route.is_some();
 
-    let mut builder = WebviewBuilder::new(BROWSER_VIEW_LABEL, WebviewUrl::External(url));
+    let (links, titles) = (app.clone(), app.clone());
+    let (pages, files) = (app.clone(), app.clone());
+    let opener = app.clone();
+    let mut builder = WebviewBuilder::new(label(tab), WebviewUrl::External(url))
+        .initialization_script_for_all_frames(LINKS)
+        .on_navigation(move |url| {
+            let other_app = matches!(url.scheme(), "mailto" | "tel");
+            if other_app {
+                let _ = opener.opener().open_url(url.as_str(), None::<&str>);
+            }
+            !other_app
+        })
+        .on_new_window(move |url, features| {
+            let web = matches!(url.scheme(), "http" | "https");
+            let blocked = {
+                let state = links.state::<AppState>();
+                let mut core = state.0.lock().unwrap();
+                web && core.adblock.should_block(url.as_str(), None)
+            };
+            if blocked {
+                return NewWindowResponse::Deny;
+            }
+            // Sign-in windows have a size, and need to reach the page that opened them. They would
+            // not have BLOCK_WEBRTC, so with the VPN on they become tabs like the rest.
+            // An empty one is filled in by the page that opened it.
+            let empty = matches!(url.scheme(), "about" | "blob");
+            if !through_vpn && (empty || (web && features.size().is_some())) {
+                return NewWindowResponse::Allow;
+            }
+            if web {
+                tell(&links, tab, "open", url);
+            }
+            NewWindowResponse::Deny
+        })
+        .on_document_title_changed(move |_, title| tell(&titles, tab, "title", title))
+        .on_page_load(move |_, page| {
+            let kind = match page.event() {
+                PageLoadEvent::Started => "started",
+                PageLoadEvent::Finished => "finished",
+            };
+            tell(&pages, tab, kind, page.url().as_str());
+        })
+        // The files go to the Downloads folder, under a name that is still free.
+        .on_download(move |_, event| {
+            match event {
+                DownloadEvent::Requested { destination, .. } => {
+                    let name = destination.file_name().unwrap_or_default();
+                    tell(&files, tab, "file-started", name.to_string_lossy());
+                }
+                DownloadEvent::Finished { success: true, .. } => tell(&files, tab, "file-saved", ""),
+                _ => tell(&files, tab, "file-failed", ""),
+            }
+            true
+        });
     if !inject_js.is_empty() {
         builder = builder.initialization_script(inject_js);
     }
-
-    if let Some(port) = app.state::<Vpn>().route()? {
+    #[cfg(target_os = "macos")]
+    if let Some(agent) = crate::macos_agent::user_agent() {
+        builder = builder.user_agent(&agent);
+    }
+    if let Some(port) = route {
         builder = through_proxy(app, builder, port)?;
     }
 
-    window
+    let _webview = window
         .add_child(builder, bounds.position, bounds.size)
         .map_err(|e| format!("Failed to create native browser webview: {e}"))?;
+    #[cfg(windows)]
+    let _ = crate::shortcuts::listen(app, &_webview);
+    let _ = _webview.set_focus();
     Ok(())
 }
+
+/// Ends a tab's page, with its sound.
+pub async fn close(app: &AppHandle, tab: u32) -> Result<(), String> {
+    app.get_webview(&label(tab))
+        .map_or(Ok(()), |w| w.close().map_err(|e| e.to_string()))
+}
+
+/// Lets the user type in the interface instead of the page.
+pub async fn focus_interface(app: &AppHandle) -> Result<(), String> {
+    app.get_webview("main")
+        .map_or(Ok(()), |w| w.set_focus().map_err(|e| e.to_string()))
+}
+
+pub async fn zoom(app: &AppHandle, scale: f64) -> Result<(), String> {
+    view(app).map_or(Ok(()), |w| w.set_zoom(scale).map_err(|e| e.to_string()))
+}
+
+pub async fn print(app: &AppHandle) -> Result<(), String> {
+    view(app).map_or(Ok(()), |w| w.print().map_err(|e| e.to_string()))
+}
+
+/// Selects the next place that has `text`. `again` leaves the one that is selected now.
+pub async fn find(app: &AppHandle, text: &str, backwards: bool, again: bool) -> bool {
+    let Ok(text) = serde_json::to_string(text) else {
+        return false;
+    };
+    let js = format!(
+        "(() => {{
+           const selected = getSelection();
+           if (!{again} && selected.rangeCount) selected.collapseToStart();
+           return window.find({text}, false, {backwards}, true);
+         }})()"
+    );
+    ask(app, &js).await.as_deref() == Some("true")
+}
+
+/// Pages may only open windows after a click or key press, and a click with ⌘ or Ctrl, or with the
+/// middle button, opens a link in a new tab.
+const LINKS: &str = r#"(() => {
+  const open = window.open;
+  window.open = function (...args) {
+    return navigator.userActivation?.isActive === false ? null : open.apply(this, args);
+  };
+  const follow = (e) => {
+    const newTab = e.button === 1 || (e.button === 0 && (/Mac/.test(navigator.platform) ? e.metaKey : e.ctrlKey));
+    if (!newTab || !e.isTrusted || e.defaultPrevented) return;
+    const link = e.composedPath().find((el) => el.localName === "a" && /^https?:/.test(el.href));
+    if (!link) return;
+    e.preventDefault();
+    open.call(window, link.href, "_blank", "noopener");
+  };
+  window.addEventListener("click", follow);
+  window.addEventListener("auxclick", follow);
+})();"#;
 
 /// WebRTC finds its own way to other computers, past any proxy, and shows them the real address.
 const BLOCK_WEBRTC: &str = r#"for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport"]) {
@@ -107,10 +274,10 @@ fn through_proxy(
     Ok(builder)
 }
 
-/// Makes the next page load through the VPN's proxy, or directly for `None`. The page that is open
-/// closes, because it still has connections of the other kind.
+/// Makes the next page load through the VPN's proxy, or directly for `None`. The pages that are open
+/// close, because they still have connections of the other kind.
 pub async fn set_proxy(app: &AppHandle, _port: Option<u16>) -> Result<(), String> {
-    if let Some(webview) = view(app) {
+    for webview in tabs(app) {
         webview.close().map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "macos")]
@@ -159,21 +326,15 @@ pub async fn reload(app: &AppHandle) -> Result<(), String> {
     eval(app, "window.location.reload()")
 }
 
+pub async fn stop(app: &AppHandle) -> Result<(), String> {
+    eval(app, "window.stop()")
+}
+
 /// The page that is open and the video in it. Without an answer from the page, only its address.
 pub async fn video(app: &AppHandle) -> Option<PageVideo> {
     let webview = view(app)?;
     let url = webview.url().ok().filter(|url| matches!(url.scheme(), "http" | "https"))?;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let tx = Mutex::new(Some(tx));
-    let asked = webview.eval_with_callback(PAGE_SCAN, move |json| {
-        if let Some(tx) = tx.lock().unwrap().take() {
-            let _ = tx.send(json);
-        }
-    });
-    let answer = match asked {
-        Ok(()) => tokio::time::timeout(Duration::from_secs(3), rx).await.ok().and_then(Result::ok),
-        Err(_) => None,
-    };
+    let answer = ask(app, PAGE_SCAN).await;
     let page = answer.and_then(|json| serde_json::from_str::<PageVideo>(&json).ok());
     // Another address means that the page before this one was still showing.
     Some(page.filter(|page| page.url == url.as_str()).unwrap_or(PageVideo {
@@ -184,4 +345,18 @@ pub async fn video(app: &AppHandle) -> Option<PageVideo> {
 
 fn eval(app: &AppHandle, js: &str) -> Result<(), String> {
     view(app).map_or(Ok(()), |w| w.eval(js).map_err(|e| e.to_string()))
+}
+
+/// The JSON of what `js` returns in the page, if that answers soon.
+async fn ask(app: &AppHandle, js: &str) -> Option<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let tx = Mutex::new(Some(tx));
+    view(app)?
+        .eval_with_callback(js, move |json| {
+            if let Some(tx) = tx.lock().unwrap().take() {
+                let _ = tx.send(json);
+            }
+        })
+        .ok()?;
+    tokio::time::timeout(Duration::from_secs(3), rx).await.ok()?.ok()
 }

@@ -82,6 +82,19 @@
       }
       case "list_bookmarks":
         return local.bookmarks;
+      case "remove_bookmark":
+        local.bookmarks = local.bookmarks.filter((b) => b.url !== args.url);
+        return local.bookmarks;
+      case "clear_history":
+        local.history = [];
+        return null;
+      case "suggest": {
+        const words = args.input.toLowerCase().split(/\s+/).filter(Boolean);
+        const pages = new Map([...local.bookmarks, ...local.history].map((p) => [p.url, p]));
+        return [...pages.values()]
+          .filter((p) => words.every((w) => `${p.title} ${p.url}`.toLowerCase().includes(w)))
+          .slice(0, 6);
+      }
       case "record_history":
         if (args.url && !args.url.startsWith("about:")) {
           local.history.unshift({ title: args.title, url: args.url, time: new Date().toLocaleTimeString() });
@@ -169,6 +182,12 @@
     vpnConfigInput: $("vpn-config-input"),
     vpnImportBtn: $("vpn-import-btn"),
     viewError: $("view-error"),
+    viewErrorText: $("view-error-text"),
+    suggestions: $("suggestions"),
+    findBar: $("find-bar"),
+    findInput: $("find-input"),
+    findResult: $("find-result"),
+    security: $("security-indicator"),
     vpnFeedback: $("vpn-feedback"),
     vpnRemoveBtn: $("vpn-remove-btn"),
     vpnFreeNote: $("vpn-free-note"),
@@ -202,30 +221,80 @@
     return w.tabs.find((t) => t.id === w.activeTabId) || null;
   }
 
-  function createTab(url = "about:blank", title = "New Tab") {
-    const tab = { id: tabSeq++, title, url, history: [url], index: 0 };
-    ws().tabs.push(tab);
-    ws().activeTabId = tab.id;
+  /** Closed tabs, for "Reopen closed tab". */
+  const closedTabs = [];
+
+  /** `opener` is the tab that a new one belongs to: it comes next to it, and closing returns there. */
+  function createTab(url = "about:blank", opener = null) {
+    const tab = {
+      id: tabSeq++,
+      title: titleOf(url),
+      url,
+      history: [url],
+      index: 0,
+      opener,
+      loading: false,
+      /** Set when `url` should open even if the tab has a page. */
+      load: false,
+      zoom: 1,
+    };
+    const w = ws();
+    const after = opener ? w.tabs.indexOf(opener) + 1 : 0;
+    w.tabs.splice(after || w.tabs.length, 0, tab);
+    w.activeTabId = tab.id;
     readerMode = false;
     renderTabs();
     syncViewport();
     return tab;
   }
 
+  /** A new tab that is ready for typing. */
+  function openNewTab() {
+    togglePanel(null);
+    createTab("about:blank");
+    focusAddress();
+  }
+
+  function selectTab(id) {
+    const w = ws();
+    if (w.activeTabId === id) return;
+    w.activeTabId = id;
+    readerMode = false;
+    renderTabs();
+    syncViewport();
+  }
+
+  /** Goes to the tab `by` places to the right, and around at the end. */
+  function stepTab(by) {
+    const { tabs, activeTabId } = ws();
+    const at = tabs.findIndex((t) => t.id === activeTabId);
+    selectTab(tabs[(at + by + tabs.length) % tabs.length].id);
+  }
+
   function closeTab(id) {
     const w = ws();
     const idx = w.tabs.findIndex((t) => t.id === id);
     if (idx === -1) return;
-    w.tabs.splice(idx, 1);
+    const [tab] = w.tabs.splice(idx, 1);
+    if (tab.url !== "about:blank") closedTabs.push(tab.url);
+    if (isTauri) page("close_tab", { tab: id }).catch(() => {});
     if (w.tabs.length === 0) {
       createTab("about:blank");
       return;
     }
     if (w.activeTabId === id) {
-      w.activeTabId = w.tabs[Math.max(0, idx - 1)].id;
+      w.activeTabId = (w.tabs.includes(tab.opener) ? tab.opener : w.tabs[Math.min(idx, w.tabs.length - 1)]).id;
+      readerMode = false;
+      renderTabs();
+      syncViewport();
+      return;
     }
     renderTabs();
-    syncViewport();
+  }
+
+  function reopenTab() {
+    const url = closedTabs.pop();
+    if (url) createTab(url);
   }
 
   function switchWorkspace(name) {
@@ -250,7 +319,8 @@
     els.tabs.innerHTML = "";
     for (const tab of w.tabs) {
       const el = document.createElement("div");
-      el.className = "tab" + (tab.id === w.activeTabId ? " active" : "");
+      el.className = "tab" + (tab.id === w.activeTabId ? " active" : "") + (tab.loading ? " loading" : "");
+      el.title = tab.title;
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", tab.id === w.activeTabId ? "true" : "false");
       el.innerHTML = `<span class="tab-dot"></span><span class="tab-title"></span><button class="tab-close" title="Close tab">✕</button>`;
@@ -260,13 +330,14 @@
           closeTab(tab.id);
           return;
         }
-        w.activeTabId = tab.id;
-        readerMode = false;
-        renderTabs();
-        syncViewport();
+        selectTab(tab.id);
       });
+      el.addEventListener("auxclick", (e) => e.button === 1 && closeTab(tab.id));
       els.tabs.appendChild(el);
+      if (tab.id === w.activeTabId) el.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
+    els.reloadBtn.classList.toggle("loading", !!currentTab()?.loading);
+    els.reloadBtn.title = currentTab()?.loading ? "Stop" : "Reload";
   }
 
   function titleOf(url) {
@@ -282,9 +353,11 @@
     tab.history = tab.history.slice(0, tab.index + 1);
     tab.history.push(resolved);
     tab.index = tab.history.length - 1;
+    tab.load = true;
     readerMode = false;
 
-    await call("record_history", { title: tab.title, url: resolved });
+    // The app records pages once they are open, with their own title.
+    if (!isTauri) await call("record_history", { title: tab.title, url: resolved });
     renderTabs();
     syncViewport();
     setStatus(`Opened ${tab.title}`);
@@ -303,8 +376,16 @@
   let loadPending = false;
 
   function showViewError(text) {
-    els.viewError.textContent = text;
+    els.viewErrorText.textContent = text;
     els.viewError.classList.toggle("hidden", !text);
+  }
+
+  /** Commands for the page area run one after the other, so that the last tab chosen is the one showing. */
+  let pageQueue = Promise.resolve();
+  function page(command, args) {
+    const done = pageQueue.then(() => call(command, args));
+    pageQueue = done.catch(() => {});
+    return done;
   }
 
   /** Counts the pages that the UI has opened. */
@@ -314,6 +395,10 @@
   /** Set until the page view has been told to open the page of the tab. */
   let opening = false;
 
+  function recordVisit(tab) {
+    if (/^https?:/.test(tab.url)) call("record_history", { title: tab.title, url: tab.url });
+  }
+
   /** Keeps the tab and the address bar on the page that links in the page have led to. */
   async function followPage() {
     const tab = currentTab();
@@ -322,17 +407,98 @@
     const url = await call("native_url");
     if (during !== opened || tab !== currentTab() || !/^https?:/.test(url || "") || url === addressBefore) return;
     addressBefore = null;
-    if (url === tab.url) return;
-    tab.url = url;
-    tab.title = titleOf(url);
-    if (document.activeElement !== els.urlInput) els.urlInput.value = url;
-    showBookmarked(tab);
-    renderTabs();
-    updateMediaDot();
+    if (url !== tab.url) {
+      const sameSite = titleOf(url) === titleOf(tab.url);
+      tab.url = url;
+      // The title of the new page follows. Until then, a page of the same site keeps the old one.
+      if (!sameSite) tab.title = titleOf(url);
+      if (document.activeElement !== els.urlInput) els.urlInput.value = url;
+      showAddressState(tab);
+      renderTabs();
+      updateMediaDot();
+    }
+    if (tab.recorded !== url) {
+      tab.recorded = url;
+      recordVisit(tab);
+    }
   }
 
-  function showBookmarked(tab) {
-    els.bookmarkBtn.textContent = local.bookmarks.some((b) => b.url === tab.url) ? "★" : "☆";
+  function findTab(id) {
+    return Object.values(workspaces).flatMap((w) => w.tabs).find((t) => t.id === id);
+  }
+
+  /** How long a page may take to answer before the tab says so. */
+  const ANSWER_MS = 12000;
+
+  function setLoading(tab, loading) {
+    clearTimeout(tab.timer);
+    if (loading) {
+      tab.timer = setTimeout(() => {
+        tab.silent = true;
+        if (tab === currentTab()) showSilence(tab);
+      }, ANSWER_MS);
+    }
+    tab.silent = false;
+    if (tab.loading === loading) return;
+    tab.loading = loading;
+    renderTabs();
+  }
+
+  /** The Mac's page view stays blank when a site cannot be reached, and tells nobody. */
+  function showSilence(tab) {
+    showViewError(
+      `${titleOf(tab.url)} isn't answering. Check your internet connection${
+        vpnStatus.active_profile ? ", or turn off the VPN or choose another server" : ""
+      }.`
+    );
+    syncNativeOverlay();
+  }
+
+  /** What the page view reports about a tab, which may be behind others. */
+  function onPageEvent({ tab: id, kind, value }) {
+    const tab = findTab(id);
+    if (!tab) return;
+    const wasSilent = tab.silent;
+    if (kind === "started") {
+      // The page has answered, so from here on it shows what it has.
+      setLoading(tab, true);
+      clearTimeout(tab.timer);
+      if (wasSilent && tab === currentTab()) {
+        showViewError("");
+        syncNativeOverlay();
+      }
+      if (tab.zoom !== 1 && tab === currentTab()) call("native_zoom", { scale: tab.zoom }).catch(() => {});
+    } else if (kind === "finished") {
+      setLoading(tab, false);
+    } else if (kind === "title") {
+      if (!value || tab.url === "about:blank") return;
+      tab.title = value;
+      renderTabs();
+      if (tab.recorded === tab.url) recordVisit(tab);
+    } else if (kind === "open") {
+      if (tab !== currentTab()) return;
+      togglePanel(null);
+      createTab(value, tab);
+    } else if (kind === "file-started") {
+      setLoading(tab, false);
+      setStatus(`Saving ${value} to your Downloads folder…`);
+      tab.file = value;
+    } else if (kind === "file-saved") {
+      setStatus(`Saved ${tab.file || "the file"} to your Downloads folder`);
+    } else if (kind === "file-failed") {
+      setStatus(`Could not save ${tab.file || "the file"}`);
+    }
+  }
+
+  const isBookmarked = (tab) => bookmarks.some((b) => b.url === tab.url);
+
+  /** Shows whether the page is a bookmark, and whether others can read along. */
+  function showAddressState(tab) {
+    els.bookmarkBtn.textContent = isBookmarked(tab) ? "★" : "☆";
+    els.bookmarkBtn.title = isBookmarked(tab) ? "Remove bookmark" : "Bookmark";
+    els.security.classList.toggle("hidden", !/^https?:/.test(tab.url));
+    els.security.classList.toggle("insecure", tab.url.startsWith("http:"));
+    els.security.title = tab.url.startsWith("http:") ? "Not encrypted" : "Encrypted connection";
   }
 
   function syncViewport() {
@@ -341,6 +507,8 @@
     loadPending = false;
     showViewError("");
     updateMediaDot();
+    closeSuggestions();
+    closeFind();
 
     els.readerBtn.classList.toggle("active", readerMode);
     if (readerMode) {
@@ -349,7 +517,7 @@
       els.readerView.classList.remove("hidden");
       els.readerTitle.textContent = tab.title === "New Tab" ? "LeanBrowser Reader Mode" : tab.title;
       els.readerUrl.textContent = tab.url;
-      if (isTauri) call("hide_native_webview").catch(() => {});
+      if (isTauri) page("hide_native_webview").catch(() => {});
       return;
     }
 
@@ -359,7 +527,7 @@
       els.newTabPage.classList.remove("hidden");
       els.webFrame.classList.add("hidden");
       els.webFrame.src = "about:blank";
-      if (isTauri) call("hide_native_webview").catch(() => {});
+      if (isTauri) page("hide_native_webview").catch(() => {});
     } else {
       els.urlInput.value = tab.url;
       els.newTabPage.classList.add("hidden");
@@ -368,22 +536,23 @@
         els.webFrame.src = "about:blank";
         if (hasOverlayOpen()) {
           loadPending = true;
-          call("hide_native_webview").catch(() => {});
+          page("hide_native_webview").catch(() => {});
         } else {
-          const r = getViewportRect();
           const during = ++opened;
+          const load = tab.load;
+          tab.load = false;
           opening = true;
-          call("navigate_native_webview", {
-            url: tab.url,
-            x: r.x,
-            y: r.y,
-            width: r.width,
-            height: r.height,
-          }).then((before) => {
+          if (load || !tab.started) setLoading(tab, !isPhone);
+          tab.started = true;
+          page("show_tab", { tab: tab.id, url: tab.url, load, area: getViewportRect() }).then((before) => {
+            if (tab.silent) showSilence(tab);
             if (during !== opened) return;
             addressBefore = before;
             opening = false;
           }).catch((err) => {
+            if (during !== opened) return;
+            setLoading(tab, false);
+            tab.load = true;
             showViewError(String(err));
             setStatus(`Navigation error: ${err}`);
           });
@@ -394,7 +563,7 @@
       }
     }
 
-    showBookmarked(tab);
+    showAddressState(tab);
   }
 
   function getViewportRect() {
@@ -424,21 +593,24 @@
     return anyPanel || paletteOpen;
   }
 
+  let placing = false;
+
+  /** Puts the page where its place in the window is now, or hides it if something else is there. */
   function syncNativeOverlay() {
     if (!isTauri) return;
-    const tab = currentTab();
-    const shouldShow = tab && tab.url !== "about:blank" && !readerMode && !hasOverlayOpen();
-    if (shouldShow && loadPending) {
+    if (loadPending && !hasOverlayOpen() && !readerMode) {
       syncViewport();
       return;
     }
-    const r = getViewportRect();
-    call("sync_native_webview_bounds", {
-      x: r.x,
-      y: r.y,
-      width: r.width,
-      height: r.height,
-      visible: !!shouldShow,
+    // While the window changes size this runs many times, and only the last one counts.
+    if (placing) return;
+    placing = true;
+    pageQueue = pageQueue.then(() => {
+      placing = false;
+      const tab = currentTab();
+      const visible =
+        !!tab && tab.url !== "about:blank" && !readerMode && !hasOverlayOpen() && !loadPending && !tab.silent;
+      return call("sync_native_webview_bounds", { area: getViewportRect(), visible });
     }).catch(() => {});
   }
 
@@ -479,8 +651,11 @@
     els.ntpRulesStat.textContent = stats.rule_count;
   }
 
+  let bookmarks = [];
+
   async function renderBookmarks() {
-    const list = (await call("list_bookmarks")) || local.bookmarks;
+    const list = bookmarks = (await call("list_bookmarks")) || [];
+    if (currentTab()) showAddressState(currentTab());
     els.bmItems.innerHTML = "";
     els.bookmarksPanelList.innerHTML = "";
     if (!list.length) {
@@ -727,7 +902,8 @@
 
     renderVpnLogin(profilesChanged || activeChanged);
 
-    // Turning the VPN on or off closes the page, so it opens again the new way.
+    // Turning the VPN on or off closes all pages, so they open again the new way.
+    if (activeChanged) Object.values(workspaces).forEach((w) => w.tabs.forEach((t) => (t.started = false)));
     if (isTauri && (isConnected || !isOn) && activeChanged) syncViewport();
     else if (isTauri && isConnected && (before === "Connecting" || before === "Error")) syncViewport();
 
@@ -865,17 +1041,24 @@
           ? `<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4"/>`
           : `<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>`;
     }
-    setStatus(`Switched to ${theme} theme`);
   }
 
   function toggleTheme() {
     const cur = document.documentElement.getAttribute("data-theme") || "dark";
-    setTheme(cur === "dark" ? "light" : "dark");
+    chooseTheme(cur === "dark" ? "light" : "dark");
+  }
+
+  function chooseTheme(theme) {
+    setTheme(theme);
+    localStorage.setItem("theme", theme);
+    setStatus(`Switched to ${theme} theme`);
   }
 
   // Command Palette (Ctrl/Cmd+K)
   const commands = [
-    { label: "New Tab", hint: "Ctrl/⌘ T", run: () => createTab("about:blank") },
+    { label: "New Tab", hint: "Ctrl/⌘ T", run: () => openNewTab() },
+    { label: "Reopen Closed Tab", hint: "Ctrl/⌘ Shift T", run: () => reopenTab() },
+    { label: "Find on Page", hint: "Ctrl/⌘ F", run: () => openFind() },
     { label: "Toggle Reader Mode", hint: "Firefox-style", run: () => { readerMode = !readerMode; syncViewport(); } },
     { label: "Open Video Downloader", hint: "Downloads", run: () => togglePanel("download-panel", true) },
     { label: "Open Shields & Ad Blocker", hint: "Brave-style", run: () => togglePanel("shield-panel", true) },
@@ -890,7 +1073,7 @@
     els.paletteBackdrop.classList.remove("hidden");
     els.paletteInput.value = "";
     renderPalette("");
-    els.paletteInput.focus();
+    focusField(els.paletteInput);
     syncNativeOverlay();
   }
 
@@ -927,6 +1110,172 @@
     }
   }
 
+  const isPhone = /Android|iPhone|iPad/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+
+  /** Moves the keyboard from the page to a field up here. */
+  function focusField(field) {
+    if (isTauri && !isPhone) page("focus_interface").catch(() => {});
+    field.focus();
+    field.select();
+  }
+
+  function focusAddress() {
+    focusField(els.urlInput);
+  }
+
+  // Suggestions of the address bar
+  let suggestions = [];
+  let chosen = -1;
+  let typed = "";
+
+  function closeSuggestions() {
+    if (!suggestions.length) return;
+    suggestions = [];
+    chosen = -1;
+    els.suggestions.classList.add("hidden");
+    els.urlInput.setAttribute("aria-expanded", "false");
+    els.urlInput.removeAttribute("aria-activedescendant");
+  }
+
+  async function updateSuggestions() {
+    typed = els.urlInput.value;
+    const input = typed.trim();
+    if (!input) return closeSuggestions();
+    const [address, pages] = await Promise.all([call("resolve_url", { input }), call("suggest", { input })]);
+    // More may have been typed, or a page opened, in the meantime.
+    if (typed.trim() !== input || document.activeElement !== els.urlInput) return;
+    const isSearch = address.startsWith(SEARCH_URL);
+    suggestions = [
+      { title: isSearch ? input : address, meta: isSearch ? "Search Google" : "Open", url: address, value: input },
+      ...pages.filter((p) => p.url !== address).map((p) => ({ title: p.title || p.url, meta: p.url, url: p.url, value: p.url })),
+    ];
+    chosen = 0;
+    renderSuggestions();
+  }
+
+  function renderSuggestions() {
+    els.suggestions.replaceChildren(
+      ...suggestions.map((s, i) => {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.id = `suggestion-${i}`;
+        row.className = "suggestion" + (i === chosen ? " active" : "");
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", String(i === chosen));
+        row.tabIndex = -1;
+        row.innerHTML = `<span></span><span class="meta"></span>`;
+        row.children[0].textContent = s.title;
+        row.children[1].textContent = s.meta;
+        // Before the address bar loses the focus, which closes the list.
+        row.addEventListener("pointerdown", (e) => e.preventDefault());
+        row.addEventListener("click", () => openAddress(s.url));
+        return row;
+      })
+    );
+    els.suggestions.classList.remove("hidden");
+    els.urlInput.setAttribute("aria-expanded", "true");
+    els.urlInput.setAttribute("aria-activedescendant", `suggestion-${chosen}`);
+  }
+
+  function openAddress(input) {
+    typed = "";
+    closeSuggestions();
+    $("url-clear-btn").classList.add("hidden");
+    els.urlInput.blur(); // Closes the on-screen keyboard.
+    togglePanel(null);
+    navigate(input);
+  }
+
+  // Find on page
+  function openFind() {
+    const tab = currentTab();
+    if (!isTauri || isPhone || !tab || tab.url === "about:blank" || readerMode) return;
+    togglePanel(null);
+    els.findBar.classList.remove("hidden");
+    focusField(els.findInput);
+  }
+
+  function closeFind() {
+    els.findBar.classList.add("hidden");
+    els.findResult.textContent = "";
+  }
+
+  /** `again` goes on to the next match, instead of looking for more letters of this one. */
+  async function find(backwards, again) {
+    const text = els.findInput.value;
+    const found = !text || (await call("native_find", { text, backwards, again }));
+    if (text === els.findInput.value) els.findResult.textContent = found ? "" : "No matches";
+  }
+
+  // As in Chrome, up to 300%.
+  const ZOOMS = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+
+  function zoom(step) {
+    const tab = currentTab();
+    if (!isTauri || isPhone || !tab || tab.url === "about:blank") return;
+    const at = ZOOMS.indexOf(tab.zoom) + step;
+    tab.zoom = step ? ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, at))] : 1;
+    call("native_zoom", { scale: tab.zoom }).catch(() => {});
+    setStatus(`Zoom ${Math.round(tab.zoom * 100)}%`);
+  }
+
+  function reload() {
+    const tab = currentTab();
+    if (!tab || tab.url === "about:blank") return;
+    // A page that never came has nothing to reload.
+    if (!isTauri || tab.silent || !els.viewError.classList.contains("hidden")) {
+      tab.load = true;
+      setLoading(tab, false);
+      syncViewport();
+    } else {
+      call("native_reload").catch(() => {});
+    }
+  }
+
+  async function toggleBookmark() {
+    const t = currentTab();
+    if (!t || t.url === "about:blank") return;
+    const remove = isBookmarked(t);
+    await call(remove ? "remove_bookmark" : "add_bookmark", { title: t.title, url: t.url });
+    await renderBookmarks();
+    setStatus(remove ? `Removed the bookmark for ${t.title}` : `Bookmarked ${t.title}`);
+  }
+
+  async function showHistory() {
+    await renderHistory();
+    togglePanel("history-panel");
+  }
+
+  /** The names come from here and from `src-tauri/src/shortcuts.rs`. */
+  function runShortcut(name) {
+    const [, number] = name.match(/^tab-(\d)$/) || [];
+    if (number) {
+      const { tabs } = ws();
+      const tab = number === "9" ? tabs.at(-1) : tabs[number - 1];
+      if (tab) selectTab(tab.id);
+      return;
+    }
+    ({
+      "new-tab": openNewTab,
+      "reopen-tab": reopenTab,
+      "close-tab": () => closeTab(currentTab().id),
+      "next-tab": () => stepTab(1),
+      "previous-tab": () => stepTab(-1),
+      address: focusAddress,
+      commands: () => (els.paletteBackdrop.classList.contains("hidden") ? openPalette() : closePalette()),
+      find: openFind,
+      reload,
+      back: () => els.backBtn.click(),
+      forward: () => els.forwardBtn.click(),
+      history: showHistory,
+      bookmark: toggleBookmark,
+      print: () => call("native_print").catch(() => {}),
+      "zoom-in": () => zoom(1),
+      "zoom-out": () => zoom(-1),
+      "zoom-reset": () => zoom(0),
+    })[name]?.();
+  }
+
   // Event Wiring
   els.sidebarToggle.addEventListener("click", () => {
     els.sidebar.classList.toggle("collapsed");
@@ -945,9 +1294,11 @@
     await renderBookmarks();
     togglePanel("bookmarks-panel");
   });
-  $("sb-history").addEventListener("click", async () => {
+  $("sb-history").addEventListener("click", showHistory);
+  $("clear-history-btn").addEventListener("click", async () => {
+    await call("clear_history");
     await renderHistory();
-    togglePanel("history-panel");
+    setStatus("History cleared");
   });
   $("sb-downloads").addEventListener("click", () => togglePanel("download-panel"));
   $("sb-vpn").addEventListener("click", () => togglePanel("vpn-panel"));
@@ -968,7 +1319,7 @@
     });
   }
 
-  els.newTabBtn.addEventListener("click", () => createTab("about:blank"));
+  els.newTabBtn.addEventListener("click", openNewTab);
   els.cmdPaletteBtn.addEventListener("click", openPalette);
   els.backBtn.addEventListener("click", () => {
     if (isTauri) {
@@ -997,18 +1348,63 @@
     }
   });
   els.reloadBtn.addEventListener("click", () => {
-    if (isTauri) {
-      call("native_reload").catch(() => {});
-      return;
-    }
-    syncViewport();
+    const tab = currentTab();
+    if (!tab?.loading) return reload();
+    if (isTauri) call("native_stop").catch(() => {});
+    setLoading(tab, false);
   });
+  $("view-error-retry").addEventListener("click", reload);
 
   els.omniboxForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    els.urlInput.blur(); // Closes the on-screen keyboard.
-    navigate(els.urlInput.value);
+    // The first suggestion is what was typed, which may have changed since.
+    openAddress(chosen > 0 ? suggestions[chosen].url : els.urlInput.value);
   });
+  els.urlInput.addEventListener("input", () => updateSuggestions().catch(() => {}));
+  els.urlInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      typed = "";
+      closeSuggestions();
+      const { url } = currentTab();
+      els.urlInput.value = url === "about:blank" ? "" : url;
+      els.urlInput.select();
+    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && suggestions.length) {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      chosen = (chosen + step + suggestions.length) % suggestions.length;
+      els.urlInput.value = suggestions[chosen].value;
+      renderSuggestions();
+    }
+  });
+  els.urlInput.addEventListener("blur", closeSuggestions);
+  // A click selects the whole address, ready to type over. A second click places the cursor.
+  let justFocused = false;
+  els.urlInput.addEventListener("pointerdown", () => {
+    justFocused = document.activeElement !== els.urlInput;
+  });
+  els.urlInput.addEventListener("click", () => {
+    if (justFocused && els.urlInput.selectionStart === els.urlInput.selectionEnd) els.urlInput.select();
+    justFocused = false;
+  });
+
+  els.findBar.addEventListener("submit", (e) => {
+    e.preventDefault();
+    find(false, true);
+  });
+  els.findInput.addEventListener("input", () => find(false, false));
+  els.findInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.shiftKey) {
+      e.preventDefault();
+      find(true, true);
+    } else if (e.key === "Escape") {
+      e.stopPropagation();
+      closeFind();
+    }
+  });
+  $("find-previous").addEventListener("click", () => find(true, true));
+  $("find-close").addEventListener("click", closeFind);
+
   els.ntpSearchForm.addEventListener("submit", (e) => {
     e.preventDefault();
     els.ntpSearchInput.blur();
@@ -1032,14 +1428,7 @@
     syncViewport();
   });
 
-  els.bookmarkBtn.addEventListener("click", async () => {
-    const t = currentTab();
-    if (!t || t.url === "about:blank") return;
-    await call("add_bookmark", { title: t.title, url: t.url });
-    await renderBookmarks();
-    els.bookmarkBtn.textContent = "★";
-    setStatus(`Bookmarked ${t.title}`);
-  });
+  els.bookmarkBtn.addEventListener("click", toggleBookmark);
 
   els.bmBarToggle.addEventListener("click", () => {
     els.bookmarksBar.classList.add("hidden");
@@ -1051,7 +1440,7 @@
     syncNativeOverlay();
   });
   els.settingsThemeToggle.addEventListener("change", (e) => {
-    setTheme(e.target.checked ? "light" : "dark");
+    chooseTheme(e.target.checked ? "light" : "dark");
   });
   $("cookie-toggle")?.addEventListener("change", async (e) => {
     await call("toggle_cookie_blocker", { enabled: e.target.checked });
@@ -1164,10 +1553,13 @@
   $("ad-link").addEventListener("click", () => {
     if (!ad) return;
     togglePanel(null);
-    createTab("about:blank");
-    navigate(ad.url);
+    createTab(ad.url);
   });
   $("ad-privacy-btn").addEventListener("click", () => call("show_ad_privacy").catch(() => {}));
+  if (isTauri) {
+    window.__TAURI__.event.listen("page", (e) => onPageEvent(e.payload));
+    window.__TAURI__.event.listen("shortcut", (e) => runShortcut(e.payload));
+  }
   setInterval(showNextAd, AD_CHANGE_MS);
   if (isTauri) setInterval(() => followPage().catch(() => {}), 500);
 
@@ -1187,21 +1579,12 @@
   });
 
   window.addEventListener("keydown", (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "t") {
+    // In the computer apps, most of these come as "shortcut" events and never get here.
+    const key = e.key.toLowerCase();
+    const name = { t: e.shiftKey ? "reopen-tab" : "new-tab", l: "address", w: "close-tab", k: "commands" }[key];
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && name) {
       e.preventDefault();
-      createTab("about:blank");
-    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "l") {
-      e.preventDefault();
-      els.urlInput.focus();
-      els.urlInput.select();
-    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
-      e.preventDefault();
-      const t = currentTab();
-      if (t) closeTab(t.id);
-    } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      if (els.paletteBackdrop.classList.contains("hidden")) openPalette();
-      else closePalette();
+      runShortcut(name);
     } else if (e.key === "Escape") {
       closePalette();
       togglePanel(null);
@@ -1212,12 +1595,14 @@
   if (!/Mac|iPhone|iPad/.test(navigator.platform)) {
     document.querySelectorAll("kbd, .kbd-btn, [title*='⌘']").forEach((el) => {
       el.title = el.title.replace("⌘", "Ctrl+");
-      if (!el.children.length) el.textContent = el.textContent.replace(/⌘\s?/, "Ctrl+");
+      if (!el.children.length) el.textContent = el.textContent.replace(/⌘\s?/, "Ctrl+").replace("⇧ ", "Shift+");
     });
   }
 
   // Boot
+  setTheme(localStorage.getItem("theme") || "dark");
   createTab("about:blank");
+  if (!isPhone) els.urlInput.focus();
   refreshAdBlockUI();
   renderBookmarks();
   refreshVpnStatus();

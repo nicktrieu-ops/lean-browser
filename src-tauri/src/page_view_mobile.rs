@@ -1,5 +1,7 @@
-//! The web page area on Android and iOS, where Tauri has no child webviews.
+//! The web page area on Android and iOS, where Tauri has no child webviews. All tabs share one page
+//! view, so a tab loads its page again when it comes back.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use tauri::{AppHandle, Url};
 use tauri_plugin_browser_view::{Bounds as NativeBounds, BrowserViewExt};
 
@@ -16,12 +18,21 @@ impl Bounds {
     }
 }
 
-pub async fn navigate(
+/// The tab whose page is open. 0 is none.
+static CURRENT: AtomicU32 = AtomicU32::new(0);
+
+/// Shows a tab. `load` opens `url` also when the tab's page is open already.
+pub async fn show(
     app: &AppHandle,
+    tab: u32,
     url: Url,
+    load: bool,
     inject_js: &str,
     bounds: Bounds,
 ) -> Result<(), String> {
+    if CURRENT.swap(tab, Ordering::SeqCst) == tab && !load {
+        return set_bounds(app, bounds, true).await;
+    }
     app.browser_view()
         .navigate(url.as_str(), inject_js, bounds.0)
         .await
@@ -30,6 +41,7 @@ pub async fn navigate(
 /// Makes the next page load through the VPN's proxy, or directly for `None`. The page that is open
 /// closes, because it still has connections of the other kind.
 pub async fn set_proxy(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
+    CURRENT.store(0, Ordering::SeqCst);
     app.browser_view().set_proxy(port).await
 }
 
@@ -56,4 +68,10 @@ pub async fn forward(app: &AppHandle) -> Result<(), String> {
 
 pub async fn reload(app: &AppHandle) -> Result<(), String> {
     app.browser_view().reload().await
+}
+
+/// The other tabs share the page view, so it stays.
+pub async fn close(_: &AppHandle, tab: u32) -> Result<(), String> {
+    let _ = CURRENT.compare_exchange(tab, 0, Ordering::SeqCst, Ordering::SeqCst);
+    Ok(())
 }

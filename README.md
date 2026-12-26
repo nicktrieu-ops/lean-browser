@@ -14,7 +14,7 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 - **`downloads/`** — Runs `yt-dlp` on computers, and gets it and what it needs. See [Video downloads](#video-downloads).
 - **`src-tauri/`** — Thin Tauri v2 shell for desktop and mobile, exposing IPC commands for the UI.
 - **`browser-view/`** — The native web page view for Android (`WebView`, Kotlin) and iOS (`WKWebView`, Swift), where Tauri has no child webviews.
-- **`ui/`** — Zero-framework HTML/CSS/JS chrome (~15 KB) with tabs, omni-bar, Shield popover, Video Downloader drawer, VPN panel, and keyboard shortcuts (`Ctrl/Cmd+T`, `L`, `W`).
+- **`ui/`** — Zero-framework HTML/CSS/JS chrome with tabs, omni-bar, Shield popover, Video Downloader drawer, VPN panel, and Chrome's main keyboard shortcuts.
 
 ## Platforms
 
@@ -31,6 +31,17 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 - **Android updates:** add the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` so every
   release is signed with the same key. Without them a new version only installs after removing the old one.
 - **Video downloads** use `yt-dlp`, so they only work on desktop.
+
+## Tabs, links and history
+- On computers every tab has its own page view, so a page keeps running while you use another tab. On phones all tabs
+  share one, and a tab loads its page again when you come back to it.
+- Links for a new tab open one, as does a click with ⌘ or Ctrl or the middle button. Pages can only open windows after a
+  click. Sign-in windows on macOS and Windows open as a separate window, but as a tab while the VPN is on.
+- The address bar suggests your bookmarks and past pages. What you type goes to Google only when you search.
+- Files from pages go to your Downloads folder.
+- Bookmarks and the last 500 pages are kept in `browser.json` in the app's data folder.
+
+`node tests/tabs.mjs <app>` checks these in the Linux app with real clicks and keys.
 
 ## VPN
 The VPN uses OpenVPN. Open the VPN panel and press Connect: "Best available server" takes the first free server that

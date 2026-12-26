@@ -355,8 +355,8 @@ fn save(app: &AppHandle) -> Result<(), String> {
     write_private(&file(app), &json).map_err(|e| format!("Could not save the VPN profiles: {e}"))
 }
 
-/// The file holds private keys, so only this user may read it.
-fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+/// For files with private keys or history, which only this user may read.
+pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     use std::io::Write;
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder)?;

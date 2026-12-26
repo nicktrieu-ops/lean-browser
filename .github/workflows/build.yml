@@ -74,7 +74,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb imagemagick
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb imagemagick xdotool openbox
 
       - name: Build
         run: cargo tauri build --ci --target ${{ matrix.target }} -- --locked
@@ -93,6 +93,10 @@ jobs:
             macOS) node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
             Windows) node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
           esac
+
+      - name: Use tabs, links, shortcuts and suggestions
+        if: matrix.smoke && runner.os == 'Linux'
+        run: TABS_SHOTS=. xvfb-run -a -s "-screen 0 1400x900x24" node tests/tabs.mjs "$OUT/lean-browser"
 
       - name: Save videos with the download tools
         if: matrix.smoke && runner.os != 'Linux'
@@ -172,7 +176,7 @@ jobs:
         if: always() && matrix.smoke
         with:
           name: screenshot-${{ matrix.target }}
-          path: screenshot*.png
+          path: '*.png'
           if-no-files-found: ignore
 
   android:

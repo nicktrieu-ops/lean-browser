@@ -2094,6 +2094,7 @@ dependencies = [
 name = "lean-browser"
 version = "0.2.4"
 dependencies = [
+ "gtk",
  "lean-browser-core",
  "lean-browser-downloads",
  "lean-browser-tunnel",
@@ -2110,6 +2111,8 @@ dependencies = [
  "tauri-plugin-opener",
  "tokio",
  "ureq",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]
