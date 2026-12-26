@@ -21,15 +21,27 @@ status_bar=$(adb shell dumpsys window | grep -m1 -oE 'type=statusBars frame=\[0,
 x=$((218 * density / 160))
 y=$((66 * density / 160 + ${status_bar:-0}))
 echo "density $density, status bar ${status_bar:-not found}, tapping $x,$y"
-# On a slow emulator the app may take a minute to listen, and until then taps are lost. The keyboard
-# shows that the address bar has it.
+# On a slow emulator the app may take a while to listen, and until then taps are lost. The keyboard
+# shows that the address bar has it. Another window can also be in front, such as Android's "System UI
+# isn't responding", which Enter closes. The same message about this app is a failure.
 for _ in $(seq 24); do
+  front=$(adb shell dumpsys window | grep -m1 -oE 'mCurrentFocus=.*' || true)
+  case "$front" in
+    *"Not Responding: $app"*)
+      echo "FAIL: the app hangs: $front"
+      exit 1 ;;
+    *"$app/"* | *null* | "") ;;
+    *)
+      echo "Another window is in front, pressing Enter: $front"
+      adb shell input keyevent KEYCODE_ENTER
+      sleep 1 ;;
+  esac
   adb shell input tap $x $y
   sleep 3
   if adb shell dumpsys input_method | grep 'mInputShown=true' >/dev/null; then
     break
   fi
-  echo "No keyboard yet, tapping again"
+  echo "No keyboard yet, tapping again. In front: ${front:-unknown}"
 done
 adb shell input text "$url"
 adb shell input keyevent KEYCODE_ENTER

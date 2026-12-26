@@ -76,8 +76,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb imagemagick xdotool openbox
 
+      # On a Mac, making the disk image can fail with "couldn't eject: Resource busy", most often on
+      # Intel. The app is compiled by then, so another try only packages it again.
       - name: Build
-        run: cargo tauri build --ci --target ${{ matrix.target }} -- --locked
+        run: |
+          build() { cargo tauri build --ci --target ${{ matrix.target }} -- --locked 2>&1 | tee build.log; }
+          for try in 1 2 3 4; do
+            build && exit
+            if [ $try = 4 ] || ! grep -q "Resource busy" build.log; then exit 1; fi
+            echo "The disk image was busy, packaging again"
+            sleep 15
+            for volume in /Volumes/dmg.* /Volumes/LeanBrowser*; do
+              if [ -d "$volume" ]; then hdiutil detach -force "$volume" || true; fi
+            done
+          done
 
       - name: Verify macOS ad-hoc signature
         if: runner.os == 'macOS'
@@ -160,7 +172,7 @@ jobs:
       - name: Collect installers
         run: |
           mkdir dist
-          find "$OUT/bundle" -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
+          find "$OUT/bundle" -type f \( -name 'LeanBrowser*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
             -o -name '*.deb' -o -name '*.rpm' -o -name 'LeanBrowser*.AppImage' \) -exec cp {} dist/ \;
           if [ "$RUNNER_OS" = macOS ]; then
             arch=${{ matrix.target == 'aarch64-apple-darwin' && 'aarch64' || 'x64' }}
