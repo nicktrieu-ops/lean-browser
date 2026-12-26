@@ -21,9 +21,9 @@ status_bar=$(adb shell dumpsys window | grep -m1 -oE 'type=statusBars frame=\[0,
 x=$((218 * density / 160))
 y=$((66 * density / 160 + ${status_bar:-0}))
 echo "density $density, status bar ${status_bar:-not found}, tapping $x,$y"
-# On a slow emulator the app may not be listening yet, and the tap is lost. The keyboard shows that
-# the address bar has it.
-for _ in $(seq 8); do
+# On a slow emulator the app may take a minute to listen, and until then taps are lost. The keyboard
+# shows that the address bar has it.
+for _ in $(seq 24); do
   adb shell input tap $x $y
   sleep 3
   if adb shell dumpsys input_method | grep 'mInputShown=true' >/dev/null; then

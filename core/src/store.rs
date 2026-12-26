@@ -18,6 +18,7 @@ pub struct HistoryEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrowserSettings {
     pub home_url: String,
     pub adblock_enabled: bool,
@@ -37,6 +38,7 @@ impl Default for BrowserSettings {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BrowserStore {
     pub bookmarks: Vec<Bookmark>,
     pub history: Vec<HistoryEntry>,
@@ -78,6 +80,12 @@ impl BrowserStore {
         if url.starts_with("about:") || url.is_empty() {
             return;
         }
+        // The title often comes after the page.
+        if let Some(latest) = self.history.first_mut().filter(|latest| latest.url == url) {
+            latest.title = title.into();
+            latest.visited_at_unix = visited_at_unix;
+            return;
+        }
         self.history.insert(
             0,
             HistoryEntry {
@@ -88,6 +96,35 @@ impl BrowserStore {
         );
         // Keep history lean: cap at 500 recent entries.
         self.history.truncate(500);
+    }
+
+    /// The bookmarks and past pages that have every word of `input`, best first.
+    pub fn suggest(&self, input: &str, limit: usize) -> Vec<Bookmark> {
+        let input = input.trim().to_lowercase();
+        let words: Vec<&str> = input.split_whitespace().collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let bookmarks = self.bookmarks.iter().map(|b| (&b.title, &b.url, 5));
+        // From new to old, so the first title of an address is its latest.
+        let visits = self.history.iter().map(|h| (&h.title, &h.url, 1));
+        let mut found: Vec<(u32, Bookmark)> = Vec::new();
+        for (title, url, points) in bookmarks.chain(visits) {
+            if let Some((score, _)) = found.iter_mut().find(|(_, b)| b.url == *url) {
+                *score += points;
+                continue;
+            }
+            let address = bare_address(url).to_lowercase();
+            let text = format!("{} {address}", title.to_lowercase());
+            if !words.iter().all(|word| text.contains(word)) {
+                continue;
+            }
+            // Whoever types the start of an address most likely wants that site.
+            let start = if address.starts_with(bare_address(&input)) { 100 } else { 0 };
+            found.push((start + points, Bookmark { title: title.clone(), url: url.clone() }));
+        }
+        found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        found.into_iter().take(limit).map(|(_, b)| b).collect()
     }
 
     /// Resolves user omni-bar input into either a direct URL or a search query URL.
@@ -102,13 +139,51 @@ impl BrowserStore {
         {
             return trimmed.to_string();
         }
-        let looks_like_domain = !trimmed.contains(' ') && trimmed.contains('.');
-        if looks_like_domain {
-            format!("https://{trimmed}")
-        } else {
-            format!("{SEARCH_URL}{}", encode_query(trimmed))
+        match host_of(trimmed) {
+            // Servers on this computer or the home network rarely have https.
+            Some(host) if host == "localhost" || is_ipv4(host) => format!("http://{trimmed}"),
+            Some(_) => format!("https://{trimmed}"),
+            None => format!("{SEARCH_URL}{}", encode_query(trimmed)),
         }
     }
+}
+
+fn bare_address(url: &str) -> &str {
+    let url = url.split_once("://").map_or(url, |(_, rest)| rest);
+    url.strip_prefix("www.").unwrap_or(url)
+}
+
+/// Endings that make a word a file, such as "node.js", and that no website has.
+const FILE_ENDINGS: &[&str] = &[
+    "cpp", "css", "csv", "doc", "docx", "exe", "gif", "html", "java", "jpeg", "jpg", "js", "json",
+    "mp3", "mp4", "pdf", "png", "ts", "txt", "xls", "xlsx", "xml", "yaml",
+];
+
+/// The host in an address without `https://`. `None` for text to search for.
+fn host_of(text: &str) -> Option<&str> {
+    if text.contains(char::is_whitespace) {
+        return None;
+    }
+    let authority = text.split(['/', '?', '#']).next()?;
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    if port.is_some_and(|port| port.parse::<u16>().is_err()) || host.contains('@') {
+        return None;
+    }
+    if host == "localhost" || is_ipv4(host) {
+        return Some(host);
+    }
+    let (name, ending) = host.trim_end_matches('.').rsplit_once('.')?;
+    let is_ending = ending.starts_with("xn--")
+        || (ending.chars().count() >= 2 && ending.chars().all(char::is_alphabetic));
+    let is_file = authority == text && FILE_ENDINGS.contains(&ending.to_lowercase().as_str());
+    (!name.is_empty() && is_ending && !is_file).then_some(host)
+}
+
+fn is_ipv4(host: &str) -> bool {
+    host.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
 /// Encodes a search so that signs such as `&`, `#` and `+` stay part of it.
@@ -143,6 +218,57 @@ mod tests {
             store.resolve_input("c++ & c# 100% café"),
             "https://www.google.com/search?q=c%2B%2B+%26+c%23+100%25+caf%C3%A9"
         );
+    }
+
+    #[test]
+    fn tells_addresses_from_searches() {
+        let store = BrowserStore::default();
+        for (input, address) in [
+            ("github.com/rust-lang?tab=x", "https://github.com/rust-lang?tab=x"),
+            ("example.com:8443", "https://example.com:8443"),
+            ("localhost:3000/a", "http://localhost:3000/a"),
+            ("192.168.1.1", "http://192.168.1.1"),
+        ] {
+            assert_eq!(store.resolve_input(input), address);
+        }
+        for input in ["node.js", "3.14", "nick@example.com", "what is example.com", "a:b.com", "."] {
+            assert!(store.resolve_input(input).starts_with(SEARCH_URL), "{input}");
+        }
+    }
+
+    #[test]
+    fn suggests_past_pages_and_bookmarks() {
+        let mut store = BrowserStore::default();
+        store.record_history("Loading", "https://news.example/a", 1);
+        store.record_history("Rust news", "https://news.example/a", 2);
+        store.record_history("Rust", "https://www.rust-lang.org/", 3);
+        store.add_bookmark("Learn Rust", "https://doc.example/book");
+        assert_eq!(store.history.len(), 2);
+        let urls = |input: &str| -> Vec<String> {
+            store.suggest(input, 6).into_iter().map(|b| b.url).collect()
+        };
+        assert_eq!(
+            urls("rust"),
+            ["https://www.rust-lang.org/", "https://doc.example/book", "https://news.example/a"]
+        );
+        assert_eq!(urls("news rust"), ["https://news.example/a"]);
+        assert!(urls(" ").is_empty());
+        assert!(urls("python").is_empty());
+    }
+
+    #[test]
+    fn keeps_bookmarks_and_history_in_a_file() {
+        let folder = std::env::temp_dir().join(format!("lean-store-{}", std::process::id()));
+        let file = folder.join("browser.json");
+        let mut store = BrowserStore::default();
+        store.add_bookmark("Rust", "https://rust-lang.org");
+        store.record_history("Rust", "https://rust-lang.org", 1);
+        store.save_to_path(&file).unwrap();
+        let loaded = BrowserStore::load_from_path(&file);
+        fs::remove_dir_all(folder).unwrap();
+        assert_eq!(loaded.bookmarks.len(), 1);
+        assert_eq!(loaded.history.len(), 1);
+        assert!(loaded.settings.adblock_enabled);
     }
 
     #[test]

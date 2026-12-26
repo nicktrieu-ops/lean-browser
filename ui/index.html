@@ -77,7 +77,8 @@
             <svg viewBox="0 0 24 24"><path d="m9.5 17.5 5.5-5.5-5.5-5.5"/></svg>
           </button>
           <button class="icon-btn" id="reload-btn" title="Reload" aria-label="Reload">
-            <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/></svg>
+            <svg class="when-idle" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.5"/><path d="M20 4v4.5h-4.5"/></svg>
+            <svg class="when-loading" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
         </div>
 
@@ -88,13 +89,15 @@
           </button>
 
           <span class="omni-lock" id="security-indicator" title="Encrypted connection">
+            <span id="insecure-label">Not secure</span>
             <svg viewBox="0 0 24 24"><rect x="5.5" y="11" width="13" height="9.5" rx="2"/><path d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"/></svg>
           </span>
 
           <input
             id="url-input"
             type="text" autocapitalize="off" autocorrect="off" enterkeyhint="go"
-            placeholder="Search or enter website"
+            placeholder="Search Google or type an address"
+            role="combobox" aria-controls="suggestions" aria-expanded="false" aria-autocomplete="list"
             aria-label="Address bar"
             spellcheck="false"
           />
@@ -126,6 +129,22 @@
         </div>
       </nav>
 
+      <!-- Both push the page down, because nothing of this page can be drawn over it -->
+      <div class="suggestions hidden" id="suggestions" role="listbox" aria-label="Suggestions"></div>
+      <form class="find-bar hidden" id="find-bar" autocomplete="off">
+        <input id="find-input" type="text" placeholder="Find on page" aria-label="Find on page" spellcheck="false" />
+        <span class="muted" id="find-result" role="status"></span>
+        <button type="button" class="icon-btn tiny" id="find-previous" title="Previous" aria-label="Previous match">
+          <svg viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg>
+        </button>
+        <button type="submit" class="icon-btn tiny" title="Next" aria-label="Next match">
+          <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button type="button" class="icon-btn tiny" id="find-close" title="Close" aria-label="Close find">
+          <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </form>
+
       <!-- Slim Bookmarks Bar -->
       <div class="bookmarks-bar" id="bookmarks-bar" aria-label="Bookmarks bar">
         <div class="bm-items" id="bm-items"></div>
@@ -136,7 +155,10 @@
 
       <!-- Main Viewport -->
       <main class="viewport" id="viewport">
-        <p class="view-error hidden" id="view-error" role="alert"></p>
+        <div class="view-error hidden" id="view-error" role="alert">
+          <p id="view-error-text"></p>
+          <button class="secondary-btn" id="view-error-retry">Try again</button>
+        </div>
         <!-- Minimal New Tab Page -->
         <section class="new-tab-page" id="new-tab-page">
           <div class="ntp-inner">
@@ -363,6 +385,7 @@
               <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </div>
+          <button class="secondary-btn full" id="clear-history-btn">Clear history</button>
           <div id="history-panel-list" class="list-stack"></div>
         </aside>
 
@@ -396,7 +419,12 @@
             <div class="field-label">Shortcuts</div>
             <div class="shortcut-row"><span>New tab</span><kbd>⌘ T</kbd></div>
             <div class="shortcut-row"><span>Close tab</span><kbd>⌘ W</kbd></div>
+            <div class="shortcut-row"><span>Reopen closed tab</span><kbd>⌘ ⇧ T</kbd></div>
+            <div class="shortcut-row"><span>Next tab</span><kbd>Ctrl Tab</kbd></div>
             <div class="shortcut-row"><span>Address bar</span><kbd>⌘ L</kbd></div>
+            <div class="shortcut-row"><span>Find on page</span><kbd>⌘ F</kbd></div>
+            <div class="shortcut-row"><span>Reload</span><kbd>⌘ R</kbd></div>
+            <div class="shortcut-row"><span>Zoom</span><kbd>⌘ + / −</kbd></div>
             <div class="shortcut-row"><span>Commands</span><kbd>⌘ K</kbd></div>
           </div>
         </aside>
@@ -418,7 +446,7 @@
 
       <!-- Ultra-thin quiet status bar -->
       <footer class="status-bar">
-        <span id="status-msg">LeanBrowser v0.2.4</span>
+        <span id="status-msg">LeanBrowser v0.2.5</span>
         <span id="runtime-mode">Native</span>
       </footer>
     </div>

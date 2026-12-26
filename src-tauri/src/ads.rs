@@ -74,8 +74,10 @@ mod admob {
         } else {
             IDS
         };
-        let vpn_off = matches!(app.state::<Vpn>().route(), Ok(None));
-        if unit_id.is_empty() || !vpn_off {
+        if unit_id.is_empty() {
+            return Err("This version has no Google ads".into());
+        }
+        if !matches!(app.state::<Vpn>().route(), Ok(None)) {
             return Ok(BannerStatus::default());
         }
         app.browser_view().load_banner(app_id, unit_id).await

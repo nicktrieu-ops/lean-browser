@@ -1,7 +1,8 @@
 use lean_browser_core::{
-    AdBlockStats, Bookmark, BrowserCore, DetectedMedia, DownloadJob, DownloadManager,
+    AdBlockStats, Bookmark, BrowserCore, BrowserStore, DetectedMedia, DownloadJob, DownloadManager,
     HistoryEntry,
 };
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, RunEvent, State, Url};
@@ -17,7 +18,11 @@ mod ads;
 mod downloads;
 use downloads::Downloads;
 #[cfg(target_os = "macos")]
+mod macos_agent;
+#[cfg(target_os = "macos")]
 mod macos_proxy;
+#[cfg(desktop)]
+mod shortcuts;
 mod vpn;
 use vpn::Vpn;
 
@@ -53,31 +58,49 @@ fn build_cosmetic_inject_js(css: &str) -> String {
     )
 }
 
-/// Returns the address of the page that was open before.
-#[tauri::command]
-async fn navigate_native_webview(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    url: String,
+#[derive(serde::Deserialize)]
+struct Area {
     x: f64,
     y: f64,
     width: f64,
     height: f64,
+}
+
+impl From<Area> for Bounds {
+    fn from(area: Area) -> Self {
+        Bounds::new(area.x, area.y, area.width, area.height)
+    }
+}
+
+/// Shows a tab's page. `load` opens `url` in it also when it has a page already, and then this
+/// returns the address of that page.
+#[tauri::command]
+async fn show_tab(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    tab: u32,
+    url: String,
+    load: bool,
+    area: Area,
 ) -> Result<Option<String>, String> {
     let url = Url::parse(&url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
     app.state::<Vpn>().route()?;
-    let (enabled, cosmetic_css) = {
+    let inject_js = {
         let core = state.0.lock().unwrap();
-        (core.adblock.enabled, core.adblock.cosmetic_css())
-    };
-    let inject_js = if enabled {
-        build_cosmetic_inject_js(&cosmetic_css)
-    } else {
-        String::new()
+        if core.adblock.enabled {
+            build_cosmetic_inject_js(&core.adblock.cosmetic_css())
+        } else {
+            String::new()
+        }
     };
     let before = page_view::url(&app).await;
-    page_view::navigate(&app, url, &inject_js, Bounds::new(x, y, width, height)).await?;
-    Ok(before)
+    page_view::show(&app, tab, url, load, &inject_js, area.into()).await?;
+    Ok(before.filter(|_| load))
+}
+
+#[tauri::command]
+async fn close_tab(app: AppHandle, tab: u32) -> Result<(), String> {
+    page_view::close(&app, tab).await
 }
 
 #[tauri::command]
@@ -88,13 +111,10 @@ async fn native_url(app: AppHandle) -> Option<String> {
 #[tauri::command]
 async fn sync_native_webview_bounds(
     app: AppHandle,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
+    area: Area,
     visible: bool,
 ) -> Result<(), String> {
-    page_view::set_bounds(&app, Bounds::new(x, y, width, height), visible).await
+    page_view::set_bounds(&app, area.into(), visible).await
 }
 
 #[tauri::command]
@@ -115,6 +135,37 @@ async fn native_forward(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn native_reload(app: AppHandle) -> Result<(), String> {
     page_view::reload(&app).await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn native_stop(app: AppHandle) -> Result<(), String> {
+    page_view::stop(&app).await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn native_zoom(app: AppHandle, scale: f64) -> Result<(), String> {
+    page_view::zoom(&app, scale).await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn native_print(app: AppHandle) -> Result<(), String> {
+    page_view::print(&app).await
+}
+
+/// Returns whether the page has the text.
+#[cfg(desktop)]
+#[tauri::command]
+async fn native_find(app: AppHandle, text: String, backwards: bool, again: bool) -> bool {
+    page_view::find(&app, &text, backwards, again).await
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+async fn focus_interface(app: AppHandle) -> Result<(), String> {
+    page_view::focus_interface(&app).await
 }
 
 /// Opens a page in the system browser.
@@ -151,10 +202,11 @@ fn check_adblock(state: State<AppState>, url: String, page_url: Option<String>) 
 }
 
 #[tauri::command]
-fn toggle_adblock(state: State<AppState>, enabled: bool) -> AdBlockStats {
+fn toggle_adblock(app: AppHandle, state: State<AppState>, enabled: bool) -> AdBlockStats {
     let mut core = state.0.lock().unwrap();
     core.adblock.set_enabled(enabled);
     core.store.settings.adblock_enabled = enabled;
+    save_store(&app, &core);
     core.adblock.stats()
 }
 
@@ -188,10 +240,33 @@ fn list_downloads(state: State<AppState>) -> Vec<DownloadJob> {
     core.downloader.jobs().to_vec()
 }
 
+fn store_file(app: &AppHandle) -> PathBuf {
+    app.path().app_data_dir().unwrap_or_default().join("browser.json")
+}
+
+/// Keeps the bookmarks, history and settings for the next launch.
+fn save_store(app: &AppHandle, core: &BrowserCore) {
+    let saved = serde_json::to_vec(&core.store)
+        .map_err(std::io::Error::from)
+        .and_then(|json| vpn::write_private(&store_file(app), &json));
+    if let Err(error) = saved {
+        eprintln!("Could not save the bookmarks and history: {error}");
+    }
+}
+
 #[tauri::command]
-fn add_bookmark(state: State<AppState>, title: String, url: String) -> Vec<Bookmark> {
+fn add_bookmark(app: AppHandle, state: State<AppState>, title: String, url: String) -> Vec<Bookmark> {
     let mut core = state.0.lock().unwrap();
     core.store.add_bookmark(title, url);
+    save_store(&app, &core);
+    core.store.bookmarks.clone()
+}
+
+#[tauri::command]
+fn remove_bookmark(app: AppHandle, state: State<AppState>, url: String) -> Vec<Bookmark> {
+    let mut core = state.0.lock().unwrap();
+    core.store.remove_bookmark(&url);
+    save_store(&app, &core);
     core.store.bookmarks.clone()
 }
 
@@ -202,9 +277,10 @@ fn list_bookmarks(state: State<AppState>) -> Vec<Bookmark> {
 }
 
 #[tauri::command]
-fn record_history(state: State<AppState>, title: String, url: String) {
+fn record_history(app: AppHandle, state: State<AppState>, title: String, url: String) {
     let mut core = state.0.lock().unwrap();
     core.store.record_history(title, url, now_unix());
+    save_store(&app, &core);
 }
 
 #[tauri::command]
@@ -213,9 +289,25 @@ fn list_history(state: State<AppState>) -> Vec<HistoryEntry> {
     core.store.history.clone()
 }
 
+#[tauri::command]
+fn clear_history(app: AppHandle, state: State<AppState>) {
+    let mut core = state.0.lock().unwrap();
+    core.store.history.clear();
+    save_store(&app, &core);
+}
+
+/// Bookmarks and past pages for what is typed in the address bar.
+#[tauri::command]
+fn suggest(state: State<AppState>, input: String) -> Vec<Bookmark> {
+    state.0.lock().unwrap().store.suggest(&input, 6)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    // By default the opener catches clicks on links for a new tab, in every page, and then may not
+    // open them.
+    let opener = tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build();
+    let builder = tauri::Builder::default().plugin(opener);
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
@@ -225,17 +317,37 @@ pub fn run() {
         .manage(Vpn::default())
         .manage(Downloads::default())
         .setup(|app| {
+            {
+                let state = app.state::<AppState>();
+                let mut core = state.0.lock().unwrap();
+                core.store = BrowserStore::load_from_path(&store_file(app.handle()));
+                let blocking = core.store.settings.adblock_enabled;
+                core.adblock.set_enabled(blocking);
+            }
+            #[cfg(desktop)]
+            shortcuts::install(app.handle())?;
             vpn::restore(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            navigate_native_webview,
+            show_tab,
+            close_tab,
             sync_native_webview_bounds,
             hide_native_webview,
             native_url,
             native_back,
             native_forward,
             native_reload,
+            #[cfg(desktop)]
+            native_stop,
+            #[cfg(desktop)]
+            native_zoom,
+            #[cfg(desktop)]
+            native_print,
+            #[cfg(desktop)]
+            native_find,
+            #[cfg(desktop)]
+            focus_interface,
             open_external,
             startup_url,
             ads::get_ads,
@@ -265,9 +377,12 @@ pub fn run() {
             vpn::disconnect_vpn,
             vpn::get_vpn_status,
             add_bookmark,
+            remove_bookmark,
             list_bookmarks,
             record_history,
             list_history,
+            clear_history,
+            suggest,
         ])
         .build(tauri::generate_context!())
         .expect("error while running LeanBrowser")

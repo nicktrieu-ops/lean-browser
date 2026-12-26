@@ -1,6 +1,6 @@
 [package]
 name = "lean-browser"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 description = "Fast, lean, zero-bloat browser powered by Tauri + Rust"
 
@@ -29,8 +29,16 @@ tokio = { version = "1", features = ["macros", "sync", "time"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSArray"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSString"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebsiteDataStore"] }
+
+# For the keyboard shortcuts, in the versions that Tauri uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 
 # Several webviews in one window: desktop only, and still behind this flag in Tauri.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
