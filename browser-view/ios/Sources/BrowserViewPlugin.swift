@@ -7,6 +7,8 @@ import WebKit
 struct NavigateArgs: Decodable {
   let url: String
   let script: String
+  /// Runs before anything of the page does.
+  let startScript: String
   let x: Double
   let y: Double
   let width: Double
@@ -23,6 +25,20 @@ struct SetBoundsArgs: Decodable {
 
 struct SetProxyArgs: Decodable {
   let port: UInt16
+}
+
+struct FilterArgs: Decodable {
+  let name: String
+  /// The rules to compile, or nil to look for ones that are compiled already.
+  let file: String?
+}
+
+struct UseFiltersArgs: Decodable {
+  let names: [String]
+}
+
+struct FailedArgs: Decodable {
+  let script: String
 }
 
 struct LoadBannerArgs: Decodable {
@@ -42,6 +58,9 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
   private var script: String?
   private var usesProxy = false
   private let banner = AdBanner()
+  /// The ad blocker's rules that WebKit has compiled, and which of them are in use.
+  private var filters: [String: WKContentRuleList] = [:]
+  private var usedFilters: [String] = []
 
   @objc public override func load(webview: WKWebView) {
     ui = webview
@@ -63,7 +82,7 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
       }
       let view = self.page ?? self.createPage(over: ui)
       self.page = view
-      self.setScript(args.script, in: view)
+      self.setScript(args.script, atStart: args.startScript, in: view)
       self.place(view, CGRect(x: args.x, y: args.y, width: args.width, height: args.height))
       view.isHidden = false
       view.load(URLRequest(url: url))
@@ -102,6 +121,62 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
       }
       WKWebsiteDataStore.default().proxyConfigurations = configurations
       invoke.resolve()
+    }
+  }
+
+  @objc public func prepareFilter(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(FilterArgs.self)
+    let rules = try args.file.map { try String(contentsOfFile: $0, encoding: .utf8) }
+    DispatchQueue.main.async {
+      guard let store = WKContentRuleListStore.default() else {
+        invoke.reject("There is no store for content rules")
+        return
+      }
+      let done = { (list: WKContentRuleList?, error: Error?) in
+        guard let list = list else {
+          invoke.reject("\(args.name): \(error?.localizedDescription ?? "no rules")")
+          return
+        }
+        self.filters[args.name] = list
+        invoke.resolve()
+      }
+      if let rules = rules {
+        store.compileContentRuleList(
+          forIdentifier: args.name, encodedContentRuleList: rules, completionHandler: done)
+      } else {
+        store.lookUpContentRuleList(forIdentifier: args.name, completionHandler: done)
+      }
+    }
+  }
+
+  @objc public func useFilters(_ invoke: Invoke) throws {
+    let names = try invoke.parseArgs(UseFiltersArgs.self).names
+    DispatchQueue.main.async {
+      self.usedFilters = names
+      if let view = self.page { self.applyFilters(to: view) }
+      invoke.resolve()
+    }
+  }
+
+  private func applyFilters(to view: WKWebView) {
+    let controller = view.configuration.userContentController
+    controller.removeAllContentRuleLists()
+    for name in usedFilters {
+      if let list = filters[name] { controller.add(list) }
+    }
+  }
+
+  /// Runs the script that tells what failed to load in the page, and returns its answer as JSON.
+  @objc public func failed(_ invoke: Invoke) throws {
+    let script = try invoke.parseArgs(FailedArgs.self).script
+    DispatchQueue.main.async {
+      guard let view = self.page else {
+        invoke.resolve(["json": ""])
+        return
+      }
+      view.evaluateJavaScript("JSON.stringify(\(script))") { result, _ in
+        invoke.resolve(["json": result as? String ?? ""])
+      }
     }
   }
 
@@ -187,6 +262,7 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     // The page area is already clear of the notch and the home indicator.
     view.scrollView.contentInsetAdjustmentBehavior = .never
     (ui.superview ?? ui).addSubview(view)
+    applyFilters(to: view)
     return view
   }
 
@@ -196,7 +272,7 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     view.frame = host === ui ? rect : ui.convert(rect, to: host)
   }
 
-  private func setScript(_ source: String, in view: WKWebView) {
+  private func setScript(_ source: String, atStart start: String, in view: WKWebView) {
     guard source != script else { return }
     script = source
     let controller = view.configuration.userContentController
@@ -205,6 +281,8 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
       controller.addUserScript(
         WKUserScript(source: blockWebRTC, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
+    controller.addUserScript(
+      WKUserScript(source: start, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     if !source.isEmpty {
       controller.addUserScript(
         WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))

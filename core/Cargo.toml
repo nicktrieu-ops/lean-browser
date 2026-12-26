@@ -5,6 +5,12 @@ edition = "2021"
 description = "Shared lean browser core: ad blocker, video downloader, WireGuard VPN manager, and local store."
 
 [dependencies]
+# Without its default "single-thread", so that Android can ask from any thread.
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# WebKit takes the rules in its own format.
+[target.'cfg(any(target_vendor = "apple", target_os = "linux"))'.dependencies]
+adblock = { version = "0.14", default-features = false, features = ["content-blocking"] }

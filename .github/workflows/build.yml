@@ -110,6 +110,10 @@ jobs:
         if: matrix.smoke && runner.os == 'Linux'
         run: TABS_SHOTS=. xvfb-run -a -s "-screen 0 1400x900x24" node tests/tabs.mjs "$OUT/lean-browser"
 
+      - name: Keep ads out of a page
+        if: matrix.smoke && runner.os == 'Linux'
+        run: xvfb-run -a node tests/shield.mjs "$OUT/lean-browser"
+
       - name: Save videos with the download tools
         if: matrix.smoke && runner.os != 'Linux'
         env:

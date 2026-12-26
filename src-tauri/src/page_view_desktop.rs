@@ -1,12 +1,12 @@
 //! The web page area on Windows, macOS and Linux: one more webview inside the main window per tab.
 
 use crate::vpn::Vpn;
-use crate::AppState;
+use crate::shield;
 use lean_browser_core::downloader::PAGE_SCAN;
 use lean_browser_core::PageVideo;
 use serde::Serialize;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{
@@ -54,7 +54,7 @@ fn view(app: &AppHandle) -> Option<Webview> {
     app.get_webview(&label(CURRENT.load(Ordering::SeqCst)))
 }
 
-fn tabs(app: &AppHandle) -> impl Iterator<Item = Webview> {
+pub fn tabs(app: &AppHandle) -> impl Iterator<Item = Webview> {
     app.webviews()
         .into_iter()
         .filter(|(label, _)| label.starts_with(TAB_PREFIX))
@@ -112,6 +112,8 @@ fn create(
     let (links, titles) = (app.clone(), app.clone());
     let (pages, files) = (app.clone(), app.clone());
     let opener = app.clone();
+    let address = Arc::new(Mutex::new(url.to_string()));
+    let opened_by = address.clone();
     let mut builder = WebviewBuilder::new(label(tab), WebviewUrl::External(url))
         .initialization_script_for_all_frames(LINKS)
         .on_navigation(move |url| {
@@ -123,12 +125,8 @@ fn create(
         })
         .on_new_window(move |url, features| {
             let web = matches!(url.scheme(), "http" | "https");
-            let blocked = {
-                let state = links.state::<AppState>();
-                let mut core = state.0.lock().unwrap();
-                web && core.adblock.should_block(url.as_str(), None)
-            };
-            if blocked {
+            let page = opened_by.lock().unwrap().clone();
+            if web && shield::should_block(&links, url.as_str(), &page, "popup") {
                 return NewWindowResponse::Deny;
             }
             // Sign-in windows have a size, and need to reach the page that opened them. They would
@@ -146,7 +144,10 @@ fn create(
         .on_document_title_changed(move |_, title| tell(&titles, tab, "title", title))
         .on_page_load(move |_, page| {
             let kind = match page.event() {
-                PageLoadEvent::Started => "started",
+                PageLoadEvent::Started => {
+                    *address.lock().unwrap() = page.url().to_string();
+                    "started"
+                }
                 PageLoadEvent::Finished => "finished",
             };
             tell(&pages, tab, kind, page.url().as_str());
@@ -163,6 +164,10 @@ fn create(
             }
             true
         });
+    #[cfg(not(windows))]
+    {
+        builder = builder.initialization_script(shield::NOTE_FAILED);
+    }
     if !inject_js.is_empty() {
         builder = builder.initialization_script(inject_js);
     }
@@ -174,12 +179,13 @@ fn create(
         builder = through_proxy(app, builder, port)?;
     }
 
-    let _webview = window
+    let webview = window
         .add_child(builder, bounds.position, bounds.size)
         .map_err(|e| format!("Failed to create native browser webview: {e}"))?;
     #[cfg(windows)]
-    let _ = crate::shortcuts::listen(app, &_webview);
-    let _ = _webview.set_focus();
+    let _ = crate::shortcuts::listen(app, &webview);
+    let _ = shield::protect(app, &webview);
+    let _ = webview.set_focus();
     Ok(())
 }
 
@@ -341,6 +347,13 @@ pub async fn video(app: &AppHandle) -> Option<PageVideo> {
         url: url.into(),
         ..Default::default()
     }))
+}
+
+/// The page that is open, and what failed to load in it since the last time.
+#[cfg(not(windows))]
+pub async fn failed(app: &AppHandle) -> (String, Vec<(String, String)>) {
+    let json = ask(app, shield::TAKE_FAILED).await.unwrap_or_default();
+    serde_json::from_str(&json).unwrap_or_default()
 }
 
 fn eval(app: &AppHandle, js: &str) -> Result<(), String> {

@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -297,6 +298,22 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     private inner class PageClient : WebViewClient() {
+        /** The address of the page, for the thread that asks about requests. */
+        @Volatile
+        private var address = ""
+
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest
+        ): WebResourceResponse? {
+            val url = request.url.toString()
+            if (request.isForMainFrame) {
+                address = url
+                return null
+            }
+            return Shield.answer(url, address, request.requestHeaders["Accept"] ?: "")
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             when (request.url.scheme?.lowercase()) {
                 "http", "https", "about", "data", "blob" -> return false
@@ -311,7 +328,10 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
             return true
         }
 
-        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) = inject(view)
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            address = url
+            inject(view)
+        }
 
         override fun onPageFinished(view: WebView, url: String) = inject(view)
 

@@ -33,8 +33,12 @@ pub async fn show(
     if CURRENT.swap(tab, Ordering::SeqCst) == tab && !load {
         return set_bounds(app, bounds, true).await;
     }
+    #[cfg(target_os = "ios")]
+    let start_js = crate::shield::NOTE_FAILED;
+    #[cfg(target_os = "android")]
+    let start_js = "";
     app.browser_view()
-        .navigate(url.as_str(), inject_js, bounds.0)
+        .navigate(url.as_str(), inject_js, start_js, bounds.0)
         .await
 }
 
@@ -56,6 +60,13 @@ pub async fn hide(app: &AppHandle) -> Result<(), String> {
 /// The address of the open page, which changes as the user follows links.
 pub async fn url(app: &AppHandle) -> Option<String> {
     app.browser_view().url().await
+}
+
+/// The page that is open, and what failed to load in it since the last time.
+#[cfg(target_os = "ios")]
+pub async fn failed(app: &AppHandle) -> (String, Vec<(String, String)>) {
+    let json = app.browser_view().failed(crate::shield::TAKE_FAILED).await;
+    serde_json::from_str(&json.unwrap_or_default()).unwrap_or_default()
 }
 
 pub async fn back(app: &AppHandle) -> Result<(), String> {

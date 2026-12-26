@@ -23,22 +23,27 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 lean-browser-core = { path = "../core" }
 lean-browser-tunnel = { path = "../tunnel" }
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 tokio = { version = "1", features = ["macros", "sync", "time"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSString"] }
-objc2-web-kit = { version = "0.3", features = ["WKWebsiteDataStore"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSError", "NSString"] }
+objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebsiteDataStore", "block2"] }
 
-# For the keyboard shortcuts, in the versions that Tauri uses.
+# For the keyboard shortcuts and the ad blocker, in the versions that Tauri uses.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_24"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 # Several webviews in one window: desktop only, and still behind this flag in Tauri.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

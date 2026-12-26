@@ -5,7 +5,7 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 ## What’s included
 
 - **`core/` (`lean-browser-core`)** — Pure, portable Rust core ready to be reused on every platform:
-  - `adblock.rs`: Fast EasyList / ABP / hosts-file domain & URL-token ad/tracker blocker with allowlists, stats, and cosmetic CSS rules.
+  - `adblock.rs`: The rules of the ad blocker, on Brave's `adblock` engine. See [Ad blocker](#ad-blocker).
   - `downloader.rs`: Finds the video in a page + download queue + fast multi-fragment `yt-dlp` command builder (`--concurrent-fragments 8`).
   - `vpn.rs`, `openvpn.rs`: WireGuard `.conf` and OpenVPN `.ovpn` parsers, and the profile manager.
   - `servers.rs`: The list of free VPN servers in `servers/`, and its updates.
@@ -15,6 +15,15 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 - **`src-tauri/`** — Thin Tauri v2 shell for desktop and mobile, exposing IPC commands for the UI.
 - **`browser-view/`** — The native web page view for Android (`WebView`, Kotlin) and iOS (`WKWebView`, Swift), where Tauri has no child webviews.
 - **`ui/`** — Zero-framework HTML/CSS/JS chrome with tabs, omni-bar, Shield popover, Video Downloader drawer, VPN panel, and Chrome's main keyboard shortcuts.
+
+## Ad blocker
+
+Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the rules of [EasyList and EasyPrivacy](https://easylist.to), about 140,000 of them. The app downloads both lists at the first launch and again every week. Until then it uses a few built-in rules.
+
+- **macOS, iOS and Linux:** WebKit gets the rules in advance and does the blocking by itself, which costs pages no time. It also hides the empty places that ads leave.
+- **Windows and Android:** The page view asks about each request (`WebResourceRequested`, `shouldInterceptRequest`).
+- **The count** has every blocked request on Windows and Android. WebKit does not say what it blocks, so on the others it only has the scripts, images and frames that did not load, and the real number is higher.
+- Ads that a site serves like its own content, such as the ones in YouTube videos, still show.
 
 ## Platforms
 
@@ -147,5 +156,11 @@ With `openvpn` installed, on Linux or macOS, it also runs against the real OpenV
 OVPNSERVER=$PWD/tests/ovpnserver.mjs WGSERVER=/tmp/wgserver cargo test -p lean-browser-tunnel
 ```
 
-## Roadmap
-- **Native network interception:** Hook `adblock.rs` directly into platform WebView request interceptors (`WKContentRuleList` on iOS/macOS, `shouldInterceptRequest` on Android).
+The ad blocker is tested in the Linux app, against a page with ads of its own:
+```bash
+xvfb-run -a node tests/shield.mjs src-tauri/target/release/lean-browser
+```
+
+## License
+
+LeanBrowser is not open source: all rights reserved. See [LICENSE](LICENSE).

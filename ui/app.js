@@ -5,16 +5,7 @@
   // Local fallback so UI works smoothly inside any browser preview without Tauri.
   const local = {
     adblockEnabled: true,
-    blockedCount: 0,
-    ruleCount: 43,
-    blockedDomains: [
-      "doubleclick.net",
-      "googlesyndication.com",
-      "googleadservices.com",
-      "googletagmanager.com",
-      "taboola.com",
-      "outbrain.com",
-    ],
+    blockCookies: true,
     downloads: [],
     bookmarks: [
       { title: "Google", url: "https://www.google.com" },
@@ -36,23 +27,14 @@
         if (!raw.includes(" ") && raw.includes(".")) return `https://${raw}`;
         return `${SEARCH_URL}${encodeURIComponent(raw).replace(/%20/g, "+")}`;
       }
-      case "check_adblock": {
-        if (!local.adblockEnabled) return false;
-        const url = (args.url || "").toLowerCase();
-        if (local.blockedDomains.some((d) => url.includes(d))) {
-          local.blockedCount += 1;
-          return true;
-        }
-        return false;
-      }
       case "toggle_adblock":
-        local.adblockEnabled = !!args.enabled;
-        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies !== false, total_blocked: local.blockedCount, rule_count: local.ruleCount + (local.blockCookies !== false ? 16 : 0) };
+        local.adblockEnabled = args.enabled;
+        return;
       case "toggle_cookie_blocker":
-        local.blockCookies = !!args.enabled;
-        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies, total_blocked: local.blockedCount, rule_count: local.ruleCount + (local.blockCookies ? 16 : 0) };
+        local.blockCookies = args.enabled;
+        return;
       case "get_adblock_stats":
-        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies !== false, total_blocked: local.blockedCount, rule_count: local.ruleCount + (local.blockCookies !== false ? 16 : 0) };
+        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies, total_blocked: 0, rule_count: 0 };
       case "detect_media": {
         const u = (args.url || "").toLowerCase();
         if (/\.(mp4|webm|m3u8|mpd|mp3|m4a)(\?|#|$)/.test(u)) return { url: args.url, label: "Direct Media" };
@@ -151,14 +133,10 @@
     shieldBtn: $("shield-btn"),
     blockedCount: $("blocked-count"),
     panelBlockedCount: $("panel-blocked-count"),
-    panelDataSaved: $("panel-data-saved"),
+    panelRules: $("panel-rules"),
     ntpBlockedStat: $("ntp-blocked-stat"),
-    ntpDataStat: $("ntp-data-stat"),
-    ntpTimeStat: $("ntp-time-stat"),
     ntpRulesStat: $("ntp-rules-stat"),
     adblockToggle: $("adblock-toggle"),
-    simulateBlockBtn: $("simulate-block-btn"),
-    simulateBurstBtn: $("simulate-burst-btn"),
     downloadBtn: $("download-btn"),
     mediaDot: $("media-dot"),
     sbMediaPip: $("sb-media-pip"),
@@ -470,6 +448,11 @@
       if (tab.zoom !== 1 && tab === currentTab()) call("native_zoom", { scale: tab.zoom }).catch(() => {});
     } else if (kind === "finished") {
       setLoading(tab, false);
+      if (tab === currentTab()) {
+        refreshAdBlockUI();
+        // Many ads load a little after the page.
+        setTimeout(refreshAdBlockUI, 6000);
+      }
     } else if (kind === "title") {
       if (!value || tab.url === "about:blank") return;
       tab.title = value;
@@ -628,13 +611,8 @@
     syncNativeOverlay();
     // The server list may have been updated.
     if (id === "vpn-panel") refreshVpnStatus();
+    if (id === "shield-panel") refreshAdBlockUI();
     if (id === "download-panel") showDownloadFolder();
-  }
-
-  function formatSaved(count) {
-    const kb = count * 42;
-    if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`;
-    return `${kb} KB`;
   }
 
   async function refreshAdBlockUI() {
@@ -645,10 +623,8 @@
     els.blockedCount.textContent = stats.total_blocked;
     els.panelBlockedCount.textContent = stats.total_blocked;
     els.ntpBlockedStat.textContent = stats.total_blocked;
-    els.ntpDataStat.textContent = formatSaved(stats.total_blocked);
-    els.panelDataSaved.textContent = formatSaved(stats.total_blocked);
-    els.ntpTimeStat.textContent = `${(stats.total_blocked * 0.05).toFixed(1)}s`;
-    els.ntpRulesStat.textContent = stats.rule_count;
+    els.ntpRulesStat.textContent = stats.rule_count.toLocaleString();
+    els.panelRules.textContent = stats.rule_count.toLocaleString();
   }
 
   let bookmarks = [];
@@ -1452,6 +1428,7 @@
   $("cookie-toggle")?.addEventListener("change", async (e) => {
     await call("toggle_cookie_blocker", { enabled: e.target.checked });
     await refreshAdBlockUI();
+    reload();
     setStatus(e.target.checked ? "Cookie popup blocking enabled" : "Cookie popup blocking paused");
   });
 
@@ -1493,28 +1470,8 @@
   els.adblockToggle.addEventListener("change", async (e) => {
     await call("toggle_adblock", { enabled: e.target.checked });
     await refreshAdBlockUI();
+    reload();
     setStatus(e.target.checked ? "Shields enabled" : "Shields paused");
-  });
-
-  els.simulateBlockBtn.addEventListener("click", async () => {
-    const blocked = await call("check_adblock", { url: "https://stats.doubleclick.net/r/collect" });
-    await refreshAdBlockUI();
-    setStatus(blocked ? "Blocked stats.doubleclick.net" : "Allowed (shields paused)");
-  });
-
-  els.simulateBurstBtn.addEventListener("click", async () => {
-    const trackers = [
-      "https://stats.doubleclick.net/a",
-      "https://pagead2.googlesyndication.com/b",
-      "https://googleadservices.com/c",
-      "https://googletagmanager.com/d",
-      "https://taboola.com/e",
-      "https://outbrain.com/f",
-    ];
-    let n = 0;
-    for (const u of trackers) if (await call("check_adblock", { url: u })) n++;
-    await refreshAdBlockUI();
-    setStatus(n > 0 ? `Shields blocked ${n} trackers on page` : "Shields are paused");
   });
 
   els.vpnFile.addEventListener("change", async () => {
