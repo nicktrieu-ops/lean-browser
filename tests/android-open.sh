@@ -32,9 +32,13 @@ for _ in $(seq 24); do
       exit 1 ;;
     *"$app/"* | *null* | "") ;;
     *)
-      echo "Another window is in front, pressing Enter: $front"
+      # The first Enter only leaves touch mode, and a tap goes back to it, so the box needs two
+      # in a row, with no tap until it is gone.
+      echo "Another window is in front, pressing Enter twice: $front"
       adb shell input keyevent KEYCODE_ENTER
-      sleep 1 ;;
+      adb shell input keyevent KEYCODE_ENTER
+      sleep 3
+      continue ;;
   esac
   adb shell input tap $x $y
   sleep 3
