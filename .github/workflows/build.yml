@@ -6,6 +6,10 @@ on:
       test-ads:
         description: Show Google's test ads in the phone apps, and check that they appear
         type: boolean
+      macs:
+        description: Also build for macOS and iOS, and for ARM computers
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -38,15 +42,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # macos-latest often waits so long for a machine that the job times out, so both Mac
-          # builds use the Intel runner. It cannot run the Apple Silicon app; ci.yml launches that one.
-          - { name: macOS Apple Silicon, os: macos-15-intel, target: aarch64-apple-darwin }
-          - { name: macOS Intel, os: macos-15-intel, target: x86_64-apple-darwin, smoke: true }
-          - { name: Windows x64, os: windows-latest, target: x86_64-pc-windows-msvc, smoke: true }
-          - { name: Windows ARM, os: windows-11-arm, target: aarch64-pc-windows-msvc, smoke: true }
-          - { name: Linux x64, os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, smoke: true }
-          - { name: Linux ARM, os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, smoke: true }
+        # macos-latest often waits so long for a machine that the job times out, so both Mac builds
+        # use the Intel runner. It cannot run the Apple Silicon app; ci.yml launches that one.
+        include: >-
+          ${{ fromJSON(inputs.macs && '[
+            { "name": "macOS Apple Silicon", "os": "macos-15-intel", "target": "aarch64-apple-darwin", "smoke": false },
+            { "name": "macOS Intel", "os": "macos-15-intel", "target": "x86_64-apple-darwin", "smoke": true },
+            { "name": "Windows x64", "os": "windows-latest", "target": "x86_64-pc-windows-msvc", "smoke": true },
+            { "name": "Windows ARM", "os": "windows-11-arm", "target": "aarch64-pc-windows-msvc", "smoke": true },
+            { "name": "Linux x64", "os": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "smoke": true },
+            { "name": "Linux ARM", "os": "ubuntu-22.04-arm", "target": "aarch64-unknown-linux-gnu", "smoke": true }
+          ]' || '[
+            { "name": "Windows x64", "os": "windows-latest", "target": "x86_64-pc-windows-msvc", "smoke": true },
+            { "name": "Linux x64", "os": "ubuntu-22.04", "target": "x86_64-unknown-linux-gnu", "smoke": true }
+          ]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -285,6 +294,7 @@ jobs:
 
   ios:
     name: iOS
+    if: inputs.macs
     runs-on: macos-15-intel # Like the Mac builds. The simulator then runs an Intel build.
     steps:
       - uses: actions/checkout@v4
