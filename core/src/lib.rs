@@ -2,6 +2,7 @@ pub mod adblock;
 pub mod ads;
 pub mod downloader;
 pub mod openvpn;
+pub mod partners;
 pub mod servers;
 pub mod store;
 pub mod vpn;
@@ -20,7 +21,6 @@ pub use vpn::{IpNet, VpnManager, VpnProfile, VpnState, VpnStatus, WireGuardProfi
 /// Unified browser state owned by desktop (Tauri) and future mobile (FFI) shells.
 #[derive(Debug, Default)]
 pub struct BrowserCore {
-    pub adblock: AdBlocker,
     pub downloader: DownloadManager,
     pub vpn: VpnManager,
     pub store: BrowserStore,

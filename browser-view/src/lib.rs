@@ -24,10 +24,13 @@ pub struct Bounds {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct NavigateArgs<'a> {
     url: &'a str,
     /// JavaScript to run in every page, empty for none.
     script: &'a str,
+    /// The same, before anything of the page runs. Only on iOS.
+    start_script: &'a str,
     #[serde(flatten)]
     bounds: Bounds,
 }
@@ -37,6 +40,31 @@ struct SetBoundsArgs {
     visible: bool,
     #[serde(flatten)]
     bounds: Bounds,
+}
+
+#[cfg(target_os = "ios")]
+#[derive(Serialize)]
+struct FilterArgs<'a> {
+    name: &'a str,
+    file: Option<&'a std::path::Path>,
+}
+
+#[cfg(target_os = "ios")]
+#[derive(Serialize)]
+struct UseFiltersArgs<'a> {
+    names: &'a [&'a str],
+}
+
+#[cfg(target_os = "ios")]
+#[derive(Serialize)]
+struct FailedArgs<'a> {
+    script: &'a str,
+}
+
+#[cfg(target_os = "ios")]
+#[derive(Deserialize)]
+struct Json {
+    json: String,
 }
 
 #[derive(Deserialize)]
@@ -68,12 +96,19 @@ pub struct BannerStatus {
 pub struct BrowserView<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> BrowserView<R> {
-    pub async fn navigate(&self, url: &str, script: &str, bounds: Bounds) -> Result<(), String> {
+    pub async fn navigate(
+        &self,
+        url: &str,
+        script: &str,
+        start_script: &str,
+        bounds: Bounds,
+    ) -> Result<(), String> {
         self.run(
             "navigate",
             NavigateArgs {
                 url,
                 script,
+                start_script,
                 bounds,
             },
         )
@@ -89,6 +124,34 @@ impl<R: Runtime> BrowserView<R> {
     pub async fn set_proxy(&self, port: Option<u16>) -> Result<(), String> {
         let port = port.unwrap_or(0);
         self.run("setProxy", SetProxyArgs { port }).await
+    }
+
+    /// Loads rules for blocking that WebKit has compiled before.
+    #[cfg(target_os = "ios")]
+    pub async fn load_filter(&self, name: &str) -> Result<(), String> {
+        self.run("prepareFilter", FilterArgs { name, file: None }).await
+    }
+
+    /// Lets WebKit compile the rules for blocking in a file.
+    #[cfg(target_os = "ios")]
+    pub async fn compile_filter(&self, name: &str, file: &std::path::Path) -> Result<(), String> {
+        self.run("prepareFilter", FilterArgs { name, file: Some(file) }).await
+    }
+
+    /// Chooses which of the rules apply to pages.
+    #[cfg(target_os = "ios")]
+    pub async fn use_filters(&self, names: &[&str]) -> Result<(), String> {
+        self.run("useFilters", UseFiltersArgs { names }).await
+    }
+
+    /// The JSON of what a script returns in the page.
+    #[cfg(target_os = "ios")]
+    pub async fn failed(&self, script: &str) -> Option<String> {
+        self.0
+            .run_mobile_plugin_async::<Json>("failed", FailedArgs { script })
+            .await
+            .ok()
+            .map(|answer| answer.json)
     }
 
     pub async fn hide(&self) -> Result<(), String> {

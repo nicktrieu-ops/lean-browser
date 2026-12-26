@@ -5,7 +5,7 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 ## What’s included
 
 - **`core/` (`lean-browser-core`)** — Pure, portable Rust core ready to be reused on every platform:
-  - `adblock.rs`: Fast EasyList / ABP / hosts-file domain & URL-token ad/tracker blocker with allowlists, stats, and cosmetic CSS rules.
+  - `adblock.rs`: The rules of the ad blocker, on Brave's `adblock` engine. See [Ad blocker](#ad-blocker).
   - `downloader.rs`: Finds the video in a page + download queue + fast multi-fragment `yt-dlp` command builder (`--concurrent-fragments 8`).
   - `vpn.rs`, `openvpn.rs`: WireGuard `.conf` and OpenVPN `.ovpn` parsers, and the profile manager.
   - `servers.rs`: The list of free VPN servers in `servers/`, and its updates.
@@ -15,6 +15,15 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
 - **`src-tauri/`** — Thin Tauri v2 shell for desktop and mobile, exposing IPC commands for the UI.
 - **`browser-view/`** — The native web page view for Android (`WebView`, Kotlin) and iOS (`WKWebView`, Swift), where Tauri has no child webviews.
 - **`ui/`** — Zero-framework HTML/CSS/JS chrome with tabs, omni-bar, Shield popover, Video Downloader drawer, VPN panel, and Chrome's main keyboard shortcuts.
+
+## Ad blocker
+
+Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the rules of [EasyList and EasyPrivacy](https://easylist.to), about 140,000 of them. The app downloads both lists at the first launch and again every week. Until then it uses a few built-in rules.
+
+- **macOS, iOS and Linux:** WebKit gets the rules in advance and does the blocking by itself, which costs pages no time. It also hides the empty places that ads leave.
+- **Windows and Android:** The page view asks about each request (`WebResourceRequested`, `shouldInterceptRequest`).
+- **The count** has every blocked request on Windows and Android. WebKit does not say what it blocks, so on the others it only has the scripts, images and frames that did not load, and the real number is higher.
+- Ads that a site serves like its own content, such as the ones in YouTube videos, still show.
 
 ## Platforms
 
@@ -39,6 +48,7 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
   click. Sign-in windows on macOS and Windows open as a separate window, but as a tab while the VPN is on.
 - The address bar suggests your bookmarks and past pages. What you type goes to Google only when you search.
 - Files from pages go to your Downloads folder.
+- The open tabs come back after the app closes or crashes. Each one loads once you choose it.
 - Bookmarks and the last 500 pages are kept in `browser.json` in the app's data folder.
 
 `node tests/tabs.mjs <app>` checks these in the Linux app with real clicks and keys.
@@ -87,18 +97,37 @@ until you press "Change" in the Video Downloader panel or the folder is gone.
 
 `DOWNLOAD_TEST=1 cargo test -p lean-browser-downloads` gets the real tools and saves videos from a local web server.
 
-## Ads
-One line of text at the bottom of the window, outside the page. It has no pictures, movement or tracking, and it changes
-every 10 minutes. On phones a small Google AdMob banner can take its place.
+## Partners
+LeanBrowser is free and earns from partner links, which are marked as such. Nothing about the user is sent to show them.
 
-To change the ads, edit `ui/ads.json` on `main`. The Pages workflow publishes it, and apps pick it up at their next
-launch, without a new release. Each entry needs a `text` of up to 90 characters and an `https://` `url`.
+- **VPN offer:** a paid VPN under the free servers in the VPN panel.
+- **Tiles:** up to 6 extra tiles on the start page.
 
-AdMob is built in but off until the app has its own ad IDs, because Google holds back ads from apps that are not in an app
-store. To turn it on, put the IDs from [apps.admob.com](https://apps.admob.com) into `src-tauri/src/ads.rs`,
-`browser-view/android/src/main/AndroidManifest.xml` and `src-tauri/Info.ios.plist`. Google's ads track people and do not go
-through the VPN, so the app asks for consent where Google requires it, and shows only the text ads while the VPN is on. To
-try it with Google's test ads, add `--features test-ads` to the phone commands below, as the pull request builds do.
+Both come from `ui/partners.json`, and nothing shows while it is empty. Apps look for a newer list on GitHub Pages at
+every launch, and use the one they were built with if there is none. The Pages workflow publishes it from `main`. That
+does not work while the repository is private on GitHub's free plan, and a change then needs a new release. The link needs to be the one
+that the partner gave LeanBrowser, or it earns nothing:
+```json
+{
+  "vpn": { "name": "Example VPN", "url": "https://example.com/?ref=lean", "text": "Up to 120 characters about the offer." },
+  "tiles": [{ "name": "Example Hotels", "url": "https://example.com/?ref=lean" }]
+}
+```
+
+- **Search deal:** built in but off, so searches go to Google. To turn it on, fill in `SEARCH_DEAL` in
+  `core/src/partners.rs` and release a new version.
+
+## Ad strip (off)
+One line of text at the bottom of the window, or a small Google AdMob banner on phones. It is switched off by `AD_STRIP`
+in `src-tauri/src/ads.rs`; only the pull request builds for phones turn it on, to keep it working. Once it is on:
+
+- The text ads come from `ui/ads.json`, like the partners. Each entry needs a `text` of up to 90 characters and an
+  `https://` `url`.
+- The banner also needs the IDs from [apps.admob.com](https://apps.admob.com) in `src-tauri/src/ads.rs`,
+  `browser-view/android/src/main/AndroidManifest.xml` and `src-tauri/Info.ios.plist`, and an app that is in the app
+  stores. Google's ads track people and do not go through the VPN, so the app asks for consent where Google requires it,
+  and shows none while the VPN is on.
+- `--features test-ads` on the phone commands below shows Google's test ads.
 
 ## Quick start
 
@@ -147,5 +176,11 @@ With `openvpn` installed, on Linux or macOS, it also runs against the real OpenV
 OVPNSERVER=$PWD/tests/ovpnserver.mjs WGSERVER=/tmp/wgserver cargo test -p lean-browser-tunnel
 ```
 
-## Roadmap
-- **Native network interception:** Hook `adblock.rs` directly into platform WebView request interceptors (`WKContentRuleList` on iOS/macOS, `shouldInterceptRequest` on Android).
+The ad blocker is tested in the Linux app, against a page with ads of its own:
+```bash
+xvfb-run -a node tests/shield.mjs src-tauri/target/release/lean-browser
+```
+
+## License
+
+LeanBrowser is not open source: all rights reserved. See [LICENSE](LICENSE).

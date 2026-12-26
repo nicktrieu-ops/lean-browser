@@ -5,16 +5,7 @@
   // Local fallback so UI works smoothly inside any browser preview without Tauri.
   const local = {
     adblockEnabled: true,
-    blockedCount: 0,
-    ruleCount: 43,
-    blockedDomains: [
-      "doubleclick.net",
-      "googlesyndication.com",
-      "googleadservices.com",
-      "googletagmanager.com",
-      "taboola.com",
-      "outbrain.com",
-    ],
+    blockCookies: true,
     downloads: [],
     bookmarks: [
       { title: "Google", url: "https://www.google.com" },
@@ -24,7 +15,8 @@
     history: [],
   };
 
-  const SEARCH_URL = "https://www.google.com/search?q=";
+  // The app tells which one to use, see core/src/partners.rs.
+  let searchEngine = { name: "Google", url: "https://www.google.com/search?q=" };
 
   async function call(cmd, args = {}) {
     if (isTauri) return tauriInvoke(cmd, args);
@@ -34,25 +26,16 @@
         if (!raw) return "about:blank";
         if (/^https?:\/\//.test(raw) || raw.startsWith("about:")) return raw;
         if (!raw.includes(" ") && raw.includes(".")) return `https://${raw}`;
-        return `${SEARCH_URL}${encodeURIComponent(raw).replace(/%20/g, "+")}`;
-      }
-      case "check_adblock": {
-        if (!local.adblockEnabled) return false;
-        const url = (args.url || "").toLowerCase();
-        if (local.blockedDomains.some((d) => url.includes(d))) {
-          local.blockedCount += 1;
-          return true;
-        }
-        return false;
+        return `${searchEngine.url}${encodeURIComponent(raw).replace(/%20/g, "+")}`;
       }
       case "toggle_adblock":
-        local.adblockEnabled = !!args.enabled;
-        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies !== false, total_blocked: local.blockedCount, rule_count: local.ruleCount + (local.blockCookies !== false ? 16 : 0) };
+        local.adblockEnabled = args.enabled;
+        return;
       case "toggle_cookie_blocker":
-        local.blockCookies = !!args.enabled;
-        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies, total_blocked: local.blockedCount, rule_count: local.ruleCount + (local.blockCookies ? 16 : 0) };
+        local.blockCookies = args.enabled;
+        return;
       case "get_adblock_stats":
-        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies !== false, total_blocked: local.blockedCount, rule_count: local.ruleCount + (local.blockCookies !== false ? 16 : 0) };
+        return { enabled: local.adblockEnabled, block_cookies: local.blockCookies, total_blocked: 0, rule_count: 0 };
       case "detect_media": {
         const u = (args.url || "").toLowerCase();
         if (/\.(mp4|webm|m3u8|mpd|mp3|m4a)(\?|#|$)/.test(u)) return { url: args.url, label: "Direct Media" };
@@ -73,7 +56,11 @@
       case "disconnect_vpn":
         throw new Error("The VPN only works in the LeanBrowser app, not in this preview.");
       case "get_ads":
-        return (await fetch("ads.json")).json();
+        return []; // The strip is off, see src-tauri/src/ads.rs.
+      case "get_partners":
+        return (await fetch("partners.json")).json();
+      case "get_search_engine":
+        return searchEngine;
       case "add_bookmark": {
         if (!local.bookmarks.some((b) => b.url === args.url)) {
           local.bookmarks.push({ title: args.title, url: args.url });
@@ -151,14 +138,10 @@
     shieldBtn: $("shield-btn"),
     blockedCount: $("blocked-count"),
     panelBlockedCount: $("panel-blocked-count"),
-    panelDataSaved: $("panel-data-saved"),
+    panelRules: $("panel-rules"),
     ntpBlockedStat: $("ntp-blocked-stat"),
-    ntpDataStat: $("ntp-data-stat"),
-    ntpTimeStat: $("ntp-time-stat"),
     ntpRulesStat: $("ntp-rules-stat"),
     adblockToggle: $("adblock-toggle"),
-    simulateBlockBtn: $("simulate-block-btn"),
-    simulateBurstBtn: $("simulate-burst-btn"),
     downloadBtn: $("download-btn"),
     mediaDot: $("media-dot"),
     sbMediaPip: $("sb-media-pip"),
@@ -224,11 +207,10 @@
   /** Closed tabs, for "Reopen closed tab". */
   const closedTabs = [];
 
-  /** `opener` is the tab that a new one belongs to: it comes next to it, and closing returns there. */
-  function createTab(url = "about:blank", opener = null) {
-    const tab = {
+  function makeTab(url, opener = null, title = titleOf(url)) {
+    return {
       id: tabSeq++,
-      title: titleOf(url),
+      title,
       url,
       history: [url],
       index: 0,
@@ -238,6 +220,11 @@
       load: false,
       zoom: 1,
     };
+  }
+
+  /** `opener` is the tab that a new one belongs to: it comes next to it, and closing returns there. */
+  function createTab(url = "about:blank", opener = null) {
+    const tab = makeTab(url, opener);
     const w = ws();
     const after = opener ? w.tabs.indexOf(opener) + 1 : 0;
     w.tabs.splice(after || w.tabs.length, 0, tab);
@@ -246,6 +233,45 @@
     renderTabs();
     syncViewport();
     return tab;
+  }
+
+  let saveTimer = 0;
+  /** Remembers the open tabs, also for after a crash. */
+  function saveTabs() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const spaces = {};
+      for (const [name, { tabs, activeTabId }] of Object.entries(workspaces)) {
+        const kept = tabs.filter((t) => /^https?:/.test(t.url));
+        spaces[name] = {
+          tabs: kept.map(({ url, title }) => ({ url, title })),
+          active: kept.findIndex((t) => t.id === activeTabId),
+        };
+      }
+      localStorage.setItem("tabs", JSON.stringify({ activeWorkspace, spaces }));
+    }, 300);
+  }
+
+  /** Brings back the tabs of the last time. Each one loads once it is chosen. */
+  function restoreTabs() {
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem("tabs"));
+    } catch {}
+    for (const [name, { tabs, active }] of Object.entries(saved?.spaces || {})) {
+      const w = workspaces[name];
+      if (!w) continue;
+      w.tabs = tabs.map(({ url, title }) => makeTab(url, null, title));
+      w.activeTabId = w.tabs[Math.max(active, 0)]?.id ?? null;
+    }
+    // If the app ended right after it opened, the page in front may be why. So it waits this time.
+    const endedEarly = localStorage.getItem("opening");
+    localStorage.setItem("opening", "1");
+    setTimeout(() => localStorage.removeItem("opening"), 10000);
+    const status = els.statusMsg.textContent;
+    switchWorkspace(workspaces[saved?.activeWorkspace] ? saved.activeWorkspace : activeWorkspace);
+    if (endedEarly && currentTab().url !== "about:blank") createTab("about:blank");
+    setStatus(status);
   }
 
   /** A new tab that is ready for typing. */
@@ -338,6 +364,7 @@
     }
     els.reloadBtn.classList.toggle("loading", !!currentTab()?.loading);
     els.reloadBtn.title = currentTab()?.loading ? "Stop" : "Reload";
+    saveTabs();
   }
 
   function titleOf(url) {
@@ -470,6 +497,11 @@
       if (tab.zoom !== 1 && tab === currentTab()) call("native_zoom", { scale: tab.zoom }).catch(() => {});
     } else if (kind === "finished") {
       setLoading(tab, false);
+      if (tab === currentTab()) {
+        refreshAdBlockUI();
+        // Many ads load a little after the page.
+        setTimeout(refreshAdBlockUI, 6000);
+      }
     } else if (kind === "title") {
       if (!value || tab.url === "about:blank") return;
       tab.title = value;
@@ -628,13 +660,8 @@
     syncNativeOverlay();
     // The server list may have been updated.
     if (id === "vpn-panel") refreshVpnStatus();
+    if (id === "shield-panel") refreshAdBlockUI();
     if (id === "download-panel") showDownloadFolder();
-  }
-
-  function formatSaved(count) {
-    const kb = count * 42;
-    if (kb >= 1024) return `${(kb / 1024).toFixed(1)} MB`;
-    return `${kb} KB`;
   }
 
   async function refreshAdBlockUI() {
@@ -645,10 +672,8 @@
     els.blockedCount.textContent = stats.total_blocked;
     els.panelBlockedCount.textContent = stats.total_blocked;
     els.ntpBlockedStat.textContent = stats.total_blocked;
-    els.ntpDataStat.textContent = formatSaved(stats.total_blocked);
-    els.panelDataSaved.textContent = formatSaved(stats.total_blocked);
-    els.ntpTimeStat.textContent = `${(stats.total_blocked * 0.05).toFixed(1)}s`;
-    els.ntpRulesStat.textContent = stats.rule_count;
+    els.ntpRulesStat.textContent = stats.rule_count.toLocaleString();
+    els.panelRules.textContent = stats.rule_count.toLocaleString();
   }
 
   let bookmarks = [];
@@ -1011,6 +1036,39 @@
     showNextAd();
   }
 
+  async function loadPartners() {
+    const { vpn, tiles } = await call("get_partners");
+    for (const { name, url } of tiles) {
+      const tile = document.createElement("button");
+      tile.className = "dial-card";
+      tile.dataset.url = url;
+      for (const [part, text] of [["icon", name[0].toUpperCase()], ["name", name], ["partner", "Partner"]]) {
+        const span = document.createElement("span");
+        span.className = `dial-${part}`;
+        span.textContent = text;
+        tile.append(span);
+      }
+      $("shortcuts").append(tile);
+    }
+    if (!vpn) return;
+    $("vpn-offer").classList.remove("hidden");
+    $("vpn-offer-text").textContent = vpn.text || "Want your own private servers?";
+    $("vpn-offer-btn").textContent = `See ${vpn.name}`;
+    $("vpn-offer-btn").addEventListener("click", () => {
+      togglePanel(null);
+      createTab(vpn.url);
+    });
+  }
+
+  async function loadSearchEngine() {
+    searchEngine = await call("get_search_engine");
+    const { name } = searchEngine;
+    $("engine-name").textContent = name;
+    document.querySelector(".engine-dot").textContent = name[0];
+    els.urlInput.placeholder = `Search ${name} or type an address`;
+    els.ntpSearchInput.placeholder = `Search ${name} or enter URL`;
+  }
+
   function setBanner(on) {
     hasBanner = on;
     $("ad-strip").classList.toggle("has-banner", on);
@@ -1151,9 +1209,9 @@
     const [address, pages] = await Promise.all([call("resolve_url", { input }), call("suggest", { input })]);
     // More may have been typed, or a page opened, in the meantime.
     if (typed.trim() !== input || document.activeElement !== els.urlInput) return;
-    const isSearch = address.startsWith(SEARCH_URL);
+    const isSearch = address.startsWith(searchEngine.url);
     suggestions = [
-      { title: isSearch ? input : address, meta: isSearch ? "Search Google" : "Open", url: address, value: input },
+      { title: isSearch ? input : address, meta: isSearch ? `Search ${searchEngine.name}` : "Open", url: address, value: input },
       ...pages.filter((p) => p.url !== address).map((p) => ({ title: p.title || p.url, meta: p.url, url: p.url, value: p.url })),
     ];
     chosen = 0;
@@ -1418,11 +1476,10 @@
     navigate(els.ntpSearchInput.value);
   });
 
-  document.querySelectorAll(".dial-card").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (btn.dataset.action === "open-vpn") togglePanel("vpn-panel", true);
-      else if (btn.dataset.url) navigate(btn.dataset.url);
-    });
+  $("shortcuts").addEventListener("click", ({ target }) => {
+    const tile = target.closest(".dial-card");
+    if (tile?.dataset.action === "open-vpn") togglePanel("vpn-panel", true);
+    else if (tile?.dataset.url) navigate(tile.dataset.url);
   });
 
   els.readerBtn.addEventListener("click", () => {
@@ -1452,6 +1509,7 @@
   $("cookie-toggle")?.addEventListener("change", async (e) => {
     await call("toggle_cookie_blocker", { enabled: e.target.checked });
     await refreshAdBlockUI();
+    reload();
     setStatus(e.target.checked ? "Cookie popup blocking enabled" : "Cookie popup blocking paused");
   });
 
@@ -1493,28 +1551,8 @@
   els.adblockToggle.addEventListener("change", async (e) => {
     await call("toggle_adblock", { enabled: e.target.checked });
     await refreshAdBlockUI();
+    reload();
     setStatus(e.target.checked ? "Shields enabled" : "Shields paused");
-  });
-
-  els.simulateBlockBtn.addEventListener("click", async () => {
-    const blocked = await call("check_adblock", { url: "https://stats.doubleclick.net/r/collect" });
-    await refreshAdBlockUI();
-    setStatus(blocked ? "Blocked stats.doubleclick.net" : "Allowed (shields paused)");
-  });
-
-  els.simulateBurstBtn.addEventListener("click", async () => {
-    const trackers = [
-      "https://stats.doubleclick.net/a",
-      "https://pagead2.googlesyndication.com/b",
-      "https://googleadservices.com/c",
-      "https://googletagmanager.com/d",
-      "https://taboola.com/e",
-      "https://outbrain.com/f",
-    ];
-    let n = 0;
-    for (const u of trackers) if (await call("check_adblock", { url: u })) n++;
-    await refreshAdBlockUI();
-    setStatus(n > 0 ? `Shields blocked ${n} trackers on page` : "Shields are paused");
   });
 
   els.vpnFile.addEventListener("change", async () => {
@@ -1608,12 +1646,18 @@
 
   // Boot
   setTheme(localStorage.getItem("theme") || "dark");
-  createTab("about:blank");
-  if (!isPhone) els.urlInput.focus();
+  restoreTabs();
+  if (!isPhone && currentTab().url === "about:blank") els.urlInput.focus();
   refreshAdBlockUI();
   renderBookmarks();
   refreshVpnStatus();
+  loadSearchEngine().catch(() => {});
+  loadPartners().catch(() => {});
   loadAds().catch(() => {});
   loadBanner().catch(() => {}); // Fails on computers, which have none.
-  call("startup_url").then((url) => url && navigate(url));
+  call("startup_url").then((url) => {
+    if (!url) return;
+    if (currentTab().url !== "about:blank") createTab("about:blank");
+    navigate(url);
+  });
 })();

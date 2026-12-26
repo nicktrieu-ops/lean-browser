@@ -13,6 +13,8 @@ use tauri_plugin_opener::OpenerExt;
 mod page_view;
 use page_view::Bounds;
 mod ads;
+mod shield;
+use shield::Shield;
 #[cfg_attr(desktop, path = "downloads_desktop.rs")]
 #[cfg_attr(mobile, path = "downloads_mobile.rs")]
 mod downloads;
@@ -77,7 +79,6 @@ impl From<Area> for Bounds {
 #[tauri::command]
 async fn show_tab(
     app: AppHandle,
-    state: State<'_, AppState>,
     tab: u32,
     url: String,
     load: bool,
@@ -86,12 +87,8 @@ async fn show_tab(
     let url = Url::parse(&url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
     app.state::<Vpn>().route()?;
     let inject_js = {
-        let core = state.0.lock().unwrap();
-        if core.adblock.enabled {
-            build_cosmetic_inject_js(&core.adblock.cosmetic_css())
-        } else {
-            String::new()
-        }
+        let css = shield::cosmetic_css(&app);
+        if css.is_empty() { css } else { build_cosmetic_inject_js(&css) }
     };
     let before = page_view::url(&app).await;
     page_view::show(&app, tab, url, load, &inject_js, area.into()).await?;
@@ -196,37 +193,21 @@ fn resolve_url(state: State<AppState>, input: String) -> String {
 }
 
 #[tauri::command]
-fn check_adblock(state: State<AppState>, url: String, page_url: Option<String>) -> bool {
+fn toggle_adblock(app: AppHandle, state: State<AppState>, enabled: bool) {
+    shield::change(&app, |blocker| blocker.enabled = enabled);
     let mut core = state.0.lock().unwrap();
-    core.adblock.should_block(&url, page_url.as_deref())
-}
-
-#[tauri::command]
-fn toggle_adblock(app: AppHandle, state: State<AppState>, enabled: bool) -> AdBlockStats {
-    let mut core = state.0.lock().unwrap();
-    core.adblock.set_enabled(enabled);
     core.store.settings.adblock_enabled = enabled;
     save_store(&app, &core);
-    core.adblock.stats()
 }
 
 #[tauri::command]
-fn toggle_cookie_blocker(state: State<AppState>, enabled: bool) -> AdBlockStats {
-    let mut core = state.0.lock().unwrap();
-    core.adblock.set_block_cookies(enabled);
-    core.adblock.stats()
+fn toggle_cookie_blocker(app: AppHandle, enabled: bool) {
+    shield::change(&app, |blocker| blocker.block_cookies = enabled);
 }
 
 #[tauri::command]
-fn get_adblock_stats(state: State<AppState>) -> AdBlockStats {
-    let core = state.0.lock().unwrap();
-    core.adblock.stats()
-}
-
-#[tauri::command]
-fn get_cosmetic_css(state: State<AppState>) -> String {
-    let core = state.0.lock().unwrap();
-    core.adblock.cosmetic_css()
+async fn get_adblock_stats(app: AppHandle) -> AdBlockStats {
+    shield::stats(&app).await
 }
 
 #[tauri::command]
@@ -314,19 +295,18 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_browser_view::init());
     builder
         .manage(AppState(Mutex::new(BrowserCore::new())))
+        .manage(Shield::default())
         .manage(Vpn::default())
         .manage(Downloads::default())
         .setup(|app| {
-            {
-                let state = app.state::<AppState>();
-                let mut core = state.0.lock().unwrap();
-                core.store = BrowserStore::load_from_path(&store_file(app.handle()));
-                let blocking = core.store.settings.adblock_enabled;
-                core.adblock.set_enabled(blocking);
-            }
+            let store = BrowserStore::load_from_path(&store_file(app.handle()));
+            let blocking = store.settings.adblock_enabled;
+            app.state::<AppState>().0.lock().unwrap().store = store;
+            shield::change(app.handle(), |blocker| blocker.enabled = blocking);
             #[cfg(desktop)]
             shortcuts::install(app.handle())?;
             vpn::restore(app.handle());
+            shield::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -351,6 +331,8 @@ pub fn run() {
             open_external,
             startup_url,
             ads::get_ads,
+            ads::get_partners,
+            ads::get_search_engine,
             #[cfg(mobile)]
             ads::load_banner,
             #[cfg(mobile)]
@@ -358,11 +340,9 @@ pub fn run() {
             #[cfg(mobile)]
             ads::show_ad_privacy,
             resolve_url,
-            check_adblock,
             toggle_adblock,
             toggle_cookie_blocker,
             get_adblock_stats,
-            get_cosmetic_css,
             detect_media,
             list_downloads,
             downloads::download_video,

@@ -645,6 +645,7 @@ svg {
   white-space: nowrap;
 }
 .dial-card:hover .dial-name { color: var(--text); }
+.dial-partner { margin-top: -6px; font-size: 10px; color: var(--muted); }
 
 /* Quiet single-line stats footer */
 .ntp-stats-line {
@@ -724,6 +725,16 @@ svg {
 .big-num { display: block; font-size: 20px; font-weight: 600; margin-bottom: 1px; }
 .panel-section { margin-top: 12px; display: flex; flex-direction: column; gap: 7px; }
 #vpn-remove-btn[hidden] { display: none; }
+.vpn-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+}
+.vpn-offer.hidden { display: none; }
 #vpn-login:not([hidden]) { display: flex; flex-direction: column; gap: 7px; }
 .field-label { color: var(--muted); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 

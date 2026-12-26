@@ -1,5 +1,8 @@
 name: CI
 
+# While the repository is private, machine time counts against a monthly allowance, and a Mac costs ten
+# times as much as Linux. Pull requests then skip the Macs. Before a merge that touches macOS or iOS,
+# start this workflow by hand on the branch, which tests everything.
 on:
   pull_request:
   workflow_dispatch:
@@ -16,6 +19,7 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       test-ads: true
+      macs: ${{ !github.event.repository.private || github.event_name != 'pull_request' }}
     secrets: inherit
 
   # Apart from the builds, because GitHub does not always have an Apple Silicon machine free: when
@@ -23,6 +27,7 @@ jobs:
   apple-silicon:
     name: Launch on Apple Silicon
     needs: build
+    if: ${{ !github.event.repository.private || github.event_name != 'pull_request' }}
     runs-on: macos-15
     timeout-minutes: 20
     steps:

@@ -167,7 +167,7 @@
             <form class="ntp-search" id="ntp-search-form" autocomplete="off">
               <span class="engine-chip">
                 <span class="engine-dot">G</span>
-                <span>Google</span>
+                <span id="engine-name">Google</span>
               </span>
               <input id="ntp-search-input" type="text" autocapitalize="off" autocorrect="off" enterkeyhint="go" placeholder="Search Google or enter URL" />
               <button type="submit" class="search-go" aria-label="Search">
@@ -210,11 +210,7 @@
             <div class="ntp-stats-line">
               <span><b id="ntp-blocked-stat">0</b> blocked</span>
               <span class="sep">·</span>
-              <span><b id="ntp-data-stat">0 KB</b> saved</span>
-              <span class="sep">·</span>
-              <span><b id="ntp-time-stat">0.0s</b> faster</span>
-              <span class="sep">·</span>
-              <span><b id="ntp-rules-stat">59</b> rules</span>
+              <span><b id="ntp-rules-stat">0</b> rules</span>
               <span class="sep">·</span>
               <span>VPN <b id="ntp-vpn-stat">Off</b></span>
             </div>
@@ -257,7 +253,7 @@
           <div class="panel-row">
             <div>
               <div class="row-title">Ad & tracker blocking</div>
-              <div class="muted">EasyList & network rules</div>
+              <div class="muted">EasyList and EasyPrivacy</div>
             </div>
             <label class="switch">
               <input type="checkbox" id="adblock-toggle" checked />
@@ -280,13 +276,9 @@
               <span class="muted">Blocked</span>
             </div>
             <div class="mini-stat">
-              <span class="big-num" id="panel-data-saved">0 KB</span>
-              <span class="muted">Saved</span>
+              <span class="big-num" id="panel-rules">0</span>
+              <span class="muted">Rules</span>
             </div>
-          </div>
-          <div class="panel-section">
-            <button class="secondary-btn full" id="simulate-block-btn">Test rule (doubleclick.net)</button>
-            <button class="secondary-btn full" id="simulate-burst-btn">Simulate 6 trackers</button>
           </div>
         </aside>
 
@@ -354,6 +346,11 @@
               <p class="hint">Some providers use a separate OpenVPN username and password. Look for it in your account.</p>
             </div>
             <p class="hint" id="vpn-free-note">Free servers run by volunteers. Whoever runs one can see which sites you visit, and may keep records. The list updates itself every week.</p>
+            <div class="vpn-offer hidden" id="vpn-offer">
+              <p id="vpn-offer-text"></p>
+              <button class="secondary-btn full" id="vpn-offer-btn"></button>
+              <p class="hint">Partner link: LeanBrowser earns a share if you buy.</p>
+            </div>
             <button class="secondary-btn full" id="vpn-remove-btn">Remove this file</button>
             <p class="hint">Covers the pages and video downloads in LeanBrowser, not your other apps.</p>
           </div>

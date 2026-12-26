@@ -19,6 +19,8 @@ concurrency:
 
 jobs:
   deploy:
+    # GitHub's free plan has no Pages for private repositories.
+    if: ${{ !github.event.repository.private }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

@@ -1,0 +1,11 @@
+Copyright (c) 2026 Nick Trieu. All rights reserved.
+
+LeanBrowser, its source code, design and name are not open source. No one may copy, change, publish,
+share, sell or build other software from this code, in whole or in part, without written permission
+from the copyright holder. Being able to read the code gives no such permission.
+
+Anyone may install and use the official LeanBrowser apps for free.
+
+Third-party parts keep their own licenses. Among them are Brave's `adblock` engine (Mozilla Public
+License 2.0, https://github.com/brave/adblock-rust) and Tauri (MIT or Apache 2.0). The filter lists
+EasyList and EasyPrivacy (https://easylist.to) are downloaded by the app and are not part of it.
