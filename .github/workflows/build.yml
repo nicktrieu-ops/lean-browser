@@ -161,7 +161,7 @@ jobs:
         run: |
           mkdir dist
           find "$OUT/bundle" -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
-            -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} dist/ \;
+            -o -name '*.deb' -o -name '*.rpm' -o -name 'LeanBrowser*.AppImage' \) -exec cp {} dist/ \;
           if [ "$RUNNER_OS" = macOS ]; then
             arch=${{ matrix.target == 'aarch64-apple-darwin' && 'aarch64' || 'x64' }}
             tar -czf "dist/LeanBrowser_$arch.app.tar.gz" -C "$OUT/bundle/macos" LeanBrowser.app
