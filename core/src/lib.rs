@@ -2,6 +2,7 @@ pub mod adblock;
 pub mod ads;
 pub mod downloader;
 pub mod openvpn;
+pub mod partners;
 pub mod servers;
 pub mod store;
 pub mod vpn;

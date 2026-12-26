@@ -15,7 +15,8 @@
     history: [],
   };
 
-  const SEARCH_URL = "https://www.google.com/search?q=";
+  // The app tells which one to use, see core/src/partners.rs.
+  let searchEngine = { name: "Google", url: "https://www.google.com/search?q=" };
 
   async function call(cmd, args = {}) {
     if (isTauri) return tauriInvoke(cmd, args);
@@ -25,7 +26,7 @@
         if (!raw) return "about:blank";
         if (/^https?:\/\//.test(raw) || raw.startsWith("about:")) return raw;
         if (!raw.includes(" ") && raw.includes(".")) return `https://${raw}`;
-        return `${SEARCH_URL}${encodeURIComponent(raw).replace(/%20/g, "+")}`;
+        return `${searchEngine.url}${encodeURIComponent(raw).replace(/%20/g, "+")}`;
       }
       case "toggle_adblock":
         local.adblockEnabled = args.enabled;
@@ -55,7 +56,11 @@
       case "disconnect_vpn":
         throw new Error("The VPN only works in the LeanBrowser app, not in this preview.");
       case "get_ads":
-        return (await fetch("ads.json")).json();
+        return []; // The strip is off, see src-tauri/src/ads.rs.
+      case "get_partners":
+        return (await fetch("partners.json")).json();
+      case "get_search_engine":
+        return searchEngine;
       case "add_bookmark": {
         if (!local.bookmarks.some((b) => b.url === args.url)) {
           local.bookmarks.push({ title: args.title, url: args.url });
@@ -202,11 +207,10 @@
   /** Closed tabs, for "Reopen closed tab". */
   const closedTabs = [];
 
-  /** `opener` is the tab that a new one belongs to: it comes next to it, and closing returns there. */
-  function createTab(url = "about:blank", opener = null) {
-    const tab = {
+  function makeTab(url, opener = null, title = titleOf(url)) {
+    return {
       id: tabSeq++,
-      title: titleOf(url),
+      title,
       url,
       history: [url],
       index: 0,
@@ -216,6 +220,11 @@
       load: false,
       zoom: 1,
     };
+  }
+
+  /** `opener` is the tab that a new one belongs to: it comes next to it, and closing returns there. */
+  function createTab(url = "about:blank", opener = null) {
+    const tab = makeTab(url, opener);
     const w = ws();
     const after = opener ? w.tabs.indexOf(opener) + 1 : 0;
     w.tabs.splice(after || w.tabs.length, 0, tab);
@@ -224,6 +233,45 @@
     renderTabs();
     syncViewport();
     return tab;
+  }
+
+  let saveTimer = 0;
+  /** Remembers the open tabs, also for after a crash. */
+  function saveTabs() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      const spaces = {};
+      for (const [name, { tabs, activeTabId }] of Object.entries(workspaces)) {
+        const kept = tabs.filter((t) => /^https?:/.test(t.url));
+        spaces[name] = {
+          tabs: kept.map(({ url, title }) => ({ url, title })),
+          active: kept.findIndex((t) => t.id === activeTabId),
+        };
+      }
+      localStorage.setItem("tabs", JSON.stringify({ activeWorkspace, spaces }));
+    }, 300);
+  }
+
+  /** Brings back the tabs of the last time. Each one loads once it is chosen. */
+  function restoreTabs() {
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem("tabs"));
+    } catch {}
+    for (const [name, { tabs, active }] of Object.entries(saved?.spaces || {})) {
+      const w = workspaces[name];
+      if (!w) continue;
+      w.tabs = tabs.map(({ url, title }) => makeTab(url, null, title));
+      w.activeTabId = w.tabs[Math.max(active, 0)]?.id ?? null;
+    }
+    // If the app ended right after it opened, the page in front may be why. So it waits this time.
+    const endedEarly = localStorage.getItem("opening");
+    localStorage.setItem("opening", "1");
+    setTimeout(() => localStorage.removeItem("opening"), 10000);
+    const status = els.statusMsg.textContent;
+    switchWorkspace(workspaces[saved?.activeWorkspace] ? saved.activeWorkspace : activeWorkspace);
+    if (endedEarly && currentTab().url !== "about:blank") createTab("about:blank");
+    setStatus(status);
   }
 
   /** A new tab that is ready for typing. */
@@ -316,6 +364,7 @@
     }
     els.reloadBtn.classList.toggle("loading", !!currentTab()?.loading);
     els.reloadBtn.title = currentTab()?.loading ? "Stop" : "Reload";
+    saveTabs();
   }
 
   function titleOf(url) {
@@ -987,6 +1036,39 @@
     showNextAd();
   }
 
+  async function loadPartners() {
+    const { vpn, tiles } = await call("get_partners");
+    for (const { name, url } of tiles) {
+      const tile = document.createElement("button");
+      tile.className = "dial-card";
+      tile.dataset.url = url;
+      for (const [part, text] of [["icon", name[0].toUpperCase()], ["name", name], ["partner", "Partner"]]) {
+        const span = document.createElement("span");
+        span.className = `dial-${part}`;
+        span.textContent = text;
+        tile.append(span);
+      }
+      $("shortcuts").append(tile);
+    }
+    if (!vpn) return;
+    $("vpn-offer").classList.remove("hidden");
+    $("vpn-offer-text").textContent = vpn.text || "Want your own private servers?";
+    $("vpn-offer-btn").textContent = `See ${vpn.name}`;
+    $("vpn-offer-btn").addEventListener("click", () => {
+      togglePanel(null);
+      createTab(vpn.url);
+    });
+  }
+
+  async function loadSearchEngine() {
+    searchEngine = await call("get_search_engine");
+    const { name } = searchEngine;
+    $("engine-name").textContent = name;
+    document.querySelector(".engine-dot").textContent = name[0];
+    els.urlInput.placeholder = `Search ${name} or type an address`;
+    els.ntpSearchInput.placeholder = `Search ${name} or enter URL`;
+  }
+
   function setBanner(on) {
     hasBanner = on;
     $("ad-strip").classList.toggle("has-banner", on);
@@ -1127,9 +1209,9 @@
     const [address, pages] = await Promise.all([call("resolve_url", { input }), call("suggest", { input })]);
     // More may have been typed, or a page opened, in the meantime.
     if (typed.trim() !== input || document.activeElement !== els.urlInput) return;
-    const isSearch = address.startsWith(SEARCH_URL);
+    const isSearch = address.startsWith(searchEngine.url);
     suggestions = [
-      { title: isSearch ? input : address, meta: isSearch ? "Search Google" : "Open", url: address, value: input },
+      { title: isSearch ? input : address, meta: isSearch ? `Search ${searchEngine.name}` : "Open", url: address, value: input },
       ...pages.filter((p) => p.url !== address).map((p) => ({ title: p.title || p.url, meta: p.url, url: p.url, value: p.url })),
     ];
     chosen = 0;
@@ -1394,11 +1476,10 @@
     navigate(els.ntpSearchInput.value);
   });
 
-  document.querySelectorAll(".dial-card").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (btn.dataset.action === "open-vpn") togglePanel("vpn-panel", true);
-      else if (btn.dataset.url) navigate(btn.dataset.url);
-    });
+  $("shortcuts").addEventListener("click", ({ target }) => {
+    const tile = target.closest(".dial-card");
+    if (tile?.dataset.action === "open-vpn") togglePanel("vpn-panel", true);
+    else if (tile?.dataset.url) navigate(tile.dataset.url);
   });
 
   els.readerBtn.addEventListener("click", () => {
@@ -1565,12 +1646,18 @@
 
   // Boot
   setTheme(localStorage.getItem("theme") || "dark");
-  createTab("about:blank");
-  if (!isPhone) els.urlInput.focus();
+  restoreTabs();
+  if (!isPhone && currentTab().url === "about:blank") els.urlInput.focus();
   refreshAdBlockUI();
   renderBookmarks();
   refreshVpnStatus();
+  loadSearchEngine().catch(() => {});
+  loadPartners().catch(() => {});
   loadAds().catch(() => {});
   loadBanner().catch(() => {}); // Fails on computers, which have none.
-  call("startup_url").then((url) => url && navigate(url));
+  call("startup_url").then((url) => {
+    if (!url) return;
+    if (currentTab().url !== "about:blank") createTab("about:blank");
+    navigate(url);
+  });
 })();

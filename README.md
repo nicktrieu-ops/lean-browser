@@ -48,6 +48,7 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
   click. Sign-in windows on macOS and Windows open as a separate window, but as a tab while the VPN is on.
 - The address bar suggests your bookmarks and past pages. What you type goes to Google only when you search.
 - Files from pages go to your Downloads folder.
+- The open tabs come back after the app closes or crashes. Each one loads once you choose it.
 - Bookmarks and the last 500 pages are kept in `browser.json` in the app's data folder.
 
 `node tests/tabs.mjs <app>` checks these in the Linux app with real clicks and keys.
@@ -96,18 +97,37 @@ until you press "Change" in the Video Downloader panel or the folder is gone.
 
 `DOWNLOAD_TEST=1 cargo test -p lean-browser-downloads` gets the real tools and saves videos from a local web server.
 
-## Ads
-One line of text at the bottom of the window, outside the page. It has no pictures, movement or tracking, and it changes
-every 10 minutes. On phones a small Google AdMob banner can take its place.
+## Partners
+LeanBrowser is free and earns from partner links, which are marked as such. Nothing about the user is sent to show them.
 
-To change the ads, edit `ui/ads.json` on `main`. The Pages workflow publishes it, and apps pick it up at their next
-launch, without a new release. Each entry needs a `text` of up to 90 characters and an `https://` `url`.
+- **VPN offer:** a paid VPN under the free servers in the VPN panel.
+- **Tiles:** up to 6 extra tiles on the start page.
 
-AdMob is built in but off until the app has its own ad IDs, because Google holds back ads from apps that are not in an app
-store. To turn it on, put the IDs from [apps.admob.com](https://apps.admob.com) into `src-tauri/src/ads.rs`,
-`browser-view/android/src/main/AndroidManifest.xml` and `src-tauri/Info.ios.plist`. Google's ads track people and do not go
-through the VPN, so the app asks for consent where Google requires it, and shows only the text ads while the VPN is on. To
-try it with Google's test ads, add `--features test-ads` to the phone commands below, as the pull request builds do.
+Both come from `ui/partners.json`, and nothing shows while it is empty. Apps look for a newer list on GitHub Pages at
+every launch, and use the one they were built with if there is none. Pages does not work for a private repository on
+GitHub's free plan, so until the list has another public address, a change needs a new release. The link needs to be the one
+that the partner gave LeanBrowser, or it earns nothing:
+```json
+{
+  "vpn": { "name": "Example VPN", "url": "https://example.com/?ref=lean", "text": "Up to 120 characters about the offer." },
+  "tiles": [{ "name": "Example Hotels", "url": "https://example.com/?ref=lean" }]
+}
+```
+
+- **Search deal:** built in but off, so searches go to Google. To turn it on, fill in `SEARCH_DEAL` in
+  `core/src/partners.rs` and release a new version.
+
+## Ad strip (off)
+One line of text at the bottom of the window, or a small Google AdMob banner on phones. It is switched off by `AD_STRIP`
+in `src-tauri/src/ads.rs`; only the pull request builds for phones turn it on, to keep it working. Once it is on:
+
+- The text ads come from `ui/ads.json`, like the partners. Each entry needs a `text` of up to 90 characters and an
+  `https://` `url`.
+- The banner also needs the IDs from [apps.admob.com](https://apps.admob.com) in `src-tauri/src/ads.rs`,
+  `browser-view/android/src/main/AndroidManifest.xml` and `src-tauri/Info.ios.plist`, and an app that is in the app
+  stores. Google's ads track people and do not go through the VPN, so the app asks for consent where Google requires it,
+  and shows none while the VPN is on.
+- `--features test-ads` on the phone commands below shows Google's test ads.
 
 ## Quick start
 

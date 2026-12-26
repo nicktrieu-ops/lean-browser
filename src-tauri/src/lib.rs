@@ -331,6 +331,8 @@ pub fn run() {
             open_external,
             startup_url,
             ads::get_ads,
+            ads::get_partners,
+            ads::get_search_engine,
             #[cfg(mobile)]
             ads::load_banner,
             #[cfg(mobile)]

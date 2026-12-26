@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-const SEARCH_URL: &str = "https://www.google.com/search?q=";
+const SEARCH_URL: &str = crate::partners::SEARCH_ENGINE.url;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {

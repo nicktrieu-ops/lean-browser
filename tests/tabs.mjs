@@ -112,12 +112,13 @@ async function isInFront(title, letter, times = 1) {
 async function test() {
   run("openbox", []);
   await wait(500);
-  const app = run(process.argv[2], [`${base}/first`], {
+  const env = {
     HOME: home,
     XDG_CONFIG_HOME: join(home, "config"),
     XDG_DATA_HOME: join(home, "data"),
     GDK_BACKEND: "x11",
-  });
+  };
+  let app = run(process.argv[2], [`${base}/first`], env);
   await until("the page from the command line opens", () => loads("First page"), 40);
   await wait(1000);
 
@@ -177,6 +178,19 @@ async function test() {
   });
   if (loads("Popup")) finish("a window opened without a click");
   if (app.exitCode !== null) finish(`the app ended with ${app.exitCode}`);
+
+  keys("ctrl+1");
+  await wait(2000);
+  const before = [loads("First page"), loads("Second page")];
+  app.kill("SIGKILL");
+  await wait(1000);
+  app = run(process.argv[2], [], env);
+  await until("the tab in front opens again after a crash", () => loads("First page") === before[0] + 1, 40);
+  await wait(1500);
+  shot("restored");
+  if (loads("Second page") !== before[1]) finish("a tab behind loaded before it was chosen");
+  keys("ctrl+2");
+  await until("the tab behind it opens once chosen", () => loads("Second page") === before[1] + 1);
   finish();
 }
 
