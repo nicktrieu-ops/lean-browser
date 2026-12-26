@@ -19,7 +19,8 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 
 const PORT = 8765;
-const VPN_PORT = 51820;
+// Below 49152: Windows sets random blocks of the ports from there on aside for itself.
+const VPN_PORT = 21820;
 const TIMEOUT_MS = (Number(process.env.SMOKE_TIMEOUT) || 90) * 1000;
 const PAGE = `<!DOCTYPE html><meta name="viewport" content="width=device-width">
 <title>Smoke test</title>
