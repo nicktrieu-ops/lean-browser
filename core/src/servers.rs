@@ -2,7 +2,7 @@
 //! <https://github.com/9xN/auto-ovpn>. They differ only in their address, so that is all that is
 //! kept of them, and all that is taken from an update.
 
-use crate::openvpn::{parse_openvpn_config, OpenVpnProfile};
+use crate::openvpn::{parse_openvpn_config, OpenVpnProfile, UnrelatedServers};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::net::Ipv4Addr;
@@ -10,6 +10,8 @@ use std::net::Ipv4Addr;
 const BUILT_IN: &str = include_str!("../servers/servers.tsv");
 const SHARED: &str = include_str!("../servers/servers.ovpn");
 const MOST: usize = 500;
+/// What LeanBrowser searches with, so a server that does not lead there is of no use.
+const SITE: &str = "www.google.com:443";
 
 /// Picks whichever of the servers answers first, starting with the best ones.
 pub const BEST: &str = "Best available server";
@@ -127,20 +129,36 @@ impl ServerList {
         &self.0
     }
 
-    /// The profile for [`BEST`] or for the server with this name.
+    /// The profile for [`BEST`] or for the server with this name. Volunteers' servers come and go,
+    /// so the others in the same country stand in for one that does not work.
     pub fn profile(&self, name: &str) -> Option<OpenVpnProfile> {
-        let remotes: Vec<_> = self
-            .0
-            .iter()
-            .filter(|s| name == BEST || s.name == name)
-            .map(|s| s.remote.as_str())
-            .collect();
-        if remotes.is_empty() {
-            return None;
+        let mut servers: Vec<&Server> = self.0.iter().collect();
+        let mut none_works = "None of the free servers works from here right now. Check your \
+             internet connection, and that this network allows VPNs"
+            .to_string();
+        if name != BEST {
+            let chosen = self.0.iter().find(|s| s.name == name)?;
+            servers.retain(|s| s.country == chosen.country);
+            // Keeps the order of the rest.
+            servers.sort_by_key(|s| s.name != name);
+            none_works = match servers.len() {
+                1 => format!(
+                    "This server does not work right now. Choose another one, or \"{BEST}\""
+                ),
+                _ => format!(
+                    "This server and the others in its country do not work right now. Choose \
+                     another country, or \"{BEST}\""
+                ),
+            };
         }
+        let remotes: Vec<_> = servers.iter().map(|s| s.remote.as_str()).collect();
         let config = format!("{}\n{SHARED}", remotes.join("\n"));
         let mut profile = parse_openvpn_config(name, &config).ok()?;
-        profile.unrelated_servers = true;
+        profile.unrelated_servers = Some(UnrelatedServers {
+            site: SITE.into(),
+            prefer_first: name != BEST,
+            none_works,
+        });
         Some(profile)
     }
 }
@@ -165,8 +183,11 @@ mod tests {
         assert_eq!(best.remotes.len(), list.servers().len());
         for server in list.servers() {
             let profile = list.profile(&server.name).unwrap();
-            assert_eq!(profile.remotes.len(), 1);
+            let same_country = |s: &&Server| s.country == server.country;
+            let count = list.servers().iter().filter(same_country).count();
+            assert_eq!(profile.remotes.len(), count);
             assert!(server.name.ends_with(&profile.remotes[0].to_string()));
+            assert!(profile.unrelated_servers.unwrap().prefer_first);
         }
         assert!(list.profile("JP 1.2.3.4:5").is_none());
     }

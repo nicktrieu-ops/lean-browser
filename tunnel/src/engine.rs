@@ -66,6 +66,38 @@ pub struct Engine {
     error: Arc<OnceLock<String>>,
 }
 
+pub fn interface(packets: &mut PacketQueue) -> Interface {
+    let mut config = Config::new(HardwareAddress::Ip);
+    config.random_seed = rand::random();
+    let mut interface = Interface::new(config, packets, StackInstant::now());
+    // There is no real gateway on a tunnel, any address will do.
+    let _ = interface
+        .routes_mut()
+        .add_default_ipv4_route(Ipv4Addr::new(0, 0, 0, 1));
+    let _ = interface
+        .routes_mut()
+        .add_default_ipv6_route(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 1));
+    interface
+}
+
+pub fn set_addresses(interface: &mut Interface, network: &Network) {
+    interface.update_ip_addrs(|list| {
+        list.clear();
+        for net in &network.addresses {
+            // The prefix does not matter: everything is sent to the server.
+            let _ = list.push(IpCidr::new(net.addr.into(), net.prefix));
+        }
+    });
+}
+
+pub fn dns_servers(network: &Network) -> Vec<IpAddress> {
+    let mut servers: Vec<IpAddress> = network.dns.iter().take(4).map(|a| (*a).into()).collect();
+    if servers.is_empty() {
+        servers.push(IpAddress::v4(1, 1, 1, 1));
+    }
+    servers
+}
+
 impl Engine {
     /// `network` is what the link has reported, and follows it when the link connects again.
     pub fn new(
@@ -76,16 +108,7 @@ impl Engine {
         error: Arc<OnceLock<String>>,
     ) -> Self {
         let mut packets = PacketQueue::new(network.read().unwrap().mtu);
-        let mut config = Config::new(HardwareAddress::Ip);
-        config.random_seed = rand::random();
-        let mut interface = Interface::new(config, &mut packets, StackInstant::now());
-        // There is no real gateway on a tunnel, any address will do.
-        let _ = interface
-            .routes_mut()
-            .add_default_ipv4_route(Ipv4Addr::new(0, 0, 0, 1));
-        let _ = interface
-            .routes_mut()
-            .add_default_ipv6_route(Ipv6Addr::new(0, 0, 0, 0, 0, 0, 0, 1));
+        let interface = interface(&mut packets);
         let mut sockets = SocketSet::new(Vec::new());
         let dns = sockets.add(dns::Socket::new(&[], Vec::new()));
 
@@ -111,20 +134,10 @@ impl Engine {
 
     fn apply_network(&mut self) {
         let network = self.network.read().unwrap();
-        self.interface.update_ip_addrs(|list| {
-            list.clear();
-            for net in &network.addresses {
-                // The prefix does not matter: everything is sent to the server.
-                let _ = list.push(IpCidr::new(net.addr.into(), net.prefix));
-            }
-        });
-        let mut servers: Vec<IpAddress> = network.dns.iter().take(4).map(|a| (*a).into()).collect();
-        if servers.is_empty() {
-            servers.push(IpAddress::v4(1, 1, 1, 1));
-        }
+        set_addresses(&mut self.interface, &network);
         self.sockets
             .get_mut::<dns::Socket>(self.dns)
-            .update_servers(&servers);
+            .update_servers(&dns_servers(&network));
     }
 
     /// Runs until the task is aborted.
@@ -345,17 +358,17 @@ impl Connection {
     }
 }
 
-const FIRST_PORT: u16 = 49_152;
+pub const FIRST_PORT: u16 = 49_152;
 
 /// The network device of the TCP/IP stack: packets that came out of, or go into, the tunnel.
-struct PacketQueue {
-    received: VecDeque<Vec<u8>>,
-    outgoing: VecDeque<Vec<u8>>,
+pub struct PacketQueue {
+    pub received: VecDeque<Vec<u8>>,
+    pub outgoing: VecDeque<Vec<u8>>,
     mtu: usize,
 }
 
 impl PacketQueue {
-    fn new(mtu: usize) -> Self {
+    pub fn new(mtu: usize) -> Self {
         Self {
             received: VecDeque::new(),
             outgoing: VecDeque::new(),
@@ -364,8 +377,8 @@ impl PacketQueue {
     }
 }
 
-struct Received(Vec<u8>);
-struct Outgoing<'a>(&'a mut VecDeque<Vec<u8>>);
+pub struct Received(Vec<u8>);
+pub struct Outgoing<'a>(&'a mut VecDeque<Vec<u8>>);
 
 impl Device for PacketQueue {
     type RxToken<'a> = Received;

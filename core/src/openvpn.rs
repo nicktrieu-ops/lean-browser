@@ -80,9 +80,8 @@ pub struct OpenVpnProfile {
     /// The servers to try, in this order unless `random` is set.
     pub remotes: Vec<Remote>,
     pub random: bool,
-    /// The servers have different owners, so one that refuses or is slow says nothing about the
-    /// others. Not something a file can ask for.
-    pub unrelated_servers: bool,
+    /// Set if the servers have different owners. Not something a file can ask for.
+    pub unrelated_servers: Option<UnrelatedServers>,
     pub ca: String,
     /// The client certificate and its private key.
     pub cert: Option<(String, String)>,
@@ -103,6 +102,18 @@ pub struct OpenVpnProfile {
     pub asks_login: bool,
     pub login: Option<Login>,
     pub raw_config: String,
+}
+
+/// Servers with different owners: one that refuses or is slow says nothing about the others, and
+/// one that lets clients in may still not lead anywhere.
+#[derive(Debug, Clone)]
+pub struct UnrelatedServers {
+    /// `host:port` of a site. A server counts only once it can be reached through it.
+    pub site: String,
+    /// Give the first server a real chance before the others are tried as well.
+    pub prefer_first: bool,
+    /// What to say when none of them works.
+    pub none_works: String,
 }
 
 /// Leaves the keys out, so they cannot end up in a log.
@@ -161,7 +172,7 @@ pub fn parse_openvpn_config(name: impl Into<String>, raw: &str) -> Result<OpenVp
         name: name.into(),
         remotes: Vec::new(),
         random: false,
-        unrelated_servers: false,
+        unrelated_servers: None,
         ca: String::new(),
         cert: None,
         crl: None,

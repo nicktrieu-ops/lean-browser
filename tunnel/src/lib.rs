@@ -40,11 +40,27 @@ pub struct Tunnel {
     tasks: [JoinHandle<()>; 2],
 }
 
+/// A session with a server that nothing uses yet, so another tunnel can still be running.
+pub struct Connected(Link, Network);
+
+impl Connected {
+    /// Returns once the server has answered. Must run inside a Tokio runtime.
+    pub async fn to(profile: &VpnProfile) -> Result<Self, String> {
+        let (link, network) = Link::connect(profile).await?;
+        Ok(Self(link, network))
+    }
+}
+
 impl Tunnel {
     /// Connects to the server and returns once it has answered. Must run inside a Tokio runtime.
     /// `port` is the local port for the proxy, 0 for any.
     pub async fn start(profile: &VpnProfile, port: u16) -> Result<Self, String> {
-        let (link, network) = Link::connect(profile).await?;
+        Self::serve(Connected::to(profile).await?, port).await
+    }
+
+    /// Opens the proxy on `port`, which no other tunnel may have in use.
+    pub async fn serve(connected: Connected, port: u16) -> Result<Self, String> {
+        let Connected(link, network) = connected;
         let network = Arc::new(RwLock::new(network));
         let up = Arc::new(AtomicBool::new(true));
         let error = Arc::new(OnceLock::new());

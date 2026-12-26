@@ -6,7 +6,7 @@
 
 use crate::{page_view, AppState};
 use lean_browser_core::{Login, ServerList, VpnProfile, VpnState, VpnStatus};
-use lean_browser_tunnel::Tunnel;
+use lean_browser_tunnel::{Connected, Tunnel};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
@@ -21,6 +21,11 @@ const RETRY: Duration = Duration::from_secs(5);
 const SERVERS_URL: &str = "https://raw.githubusercontent.com/9xN/auto-ovpn/main/json/data.json";
 const UPDATE_SERVERS_EVERY: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const CHECK_AGAIN: Duration = Duration::from_secs(60 * 60);
+/// After a failed download. Doubles each time, up to `CHECK_AGAIN`.
+const RETRY_DOWNLOAD: Duration = Duration::from_secs(10);
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(120);
+/// While someone waits for the VPN to connect.
+const SHORT_DOWNLOAD_LIMIT: Duration = Duration::from_secs(20);
 
 /// WireGuard is put aside for now: LeanBrowser uses OpenVPN. The code stays, and this variable
 /// brings it back, for example for the tests.
@@ -78,28 +83,49 @@ impl Vpn {
         }
     }
 
+    /// Connects, and only then ends the tunnel that is in use, if any. So when this fails, that one
+    /// goes on.
     async fn start(&self, app: &AppHandle, name: &str) -> Result<(), String> {
-        let profile = app
-            .state::<AppState>()
-            .0
-            .lock()
-            .unwrap()
-            .vpn
-            .profile(name)
-            .ok_or_else(|| format!("{name} is no longer available. Choose another server."))?;
-        // The old tunnel, if any, uses the port that the new one needs.
-        self.tunnel.lock().unwrap().take();
-        let port = self.port.get().copied().unwrap_or(0);
-        let tunnel = tokio::select! {
-            tunnel = Tunnel::start(&profile, port) => tunnel?,
+        let connected = tokio::select! {
+            connected = connect(app, name) => connected?,
             _ = self.cancel.notified() => return Err("Cancelled".into()),
         };
+        // The new tunnel needs its port.
+        self.tunnel.lock().unwrap().take();
+        let port = self.port.get().copied().unwrap_or(0);
+        let tunnel = Tunnel::serve(connected, port).await?;
         let port = *self.port.get_or_init(|| tunnel.proxy().port());
         page_view::set_proxy(app, Some(port)).await?;
         *self.tunnel.lock().unwrap() = Some(Arc::new(tunnel));
         *self.active.lock().unwrap() = Some(name.to_string());
         Ok(())
     }
+}
+
+/// Connects to a server. When no free one works, the list may be out of date, so this gets the
+/// current one and tries once more.
+async fn connect(app: &AppHandle, name: &str) -> Result<Connected, String> {
+    let profile = || {
+        let state = app.state::<AppState>();
+        let profile = state.0.lock().unwrap().vpn.profile(name);
+        profile.ok_or_else(|| format!("{name} is no longer available. Choose another server."))
+    };
+    let first = profile()?;
+    let error = match Connected::to(&first).await {
+        Ok(connected) => return Ok(connected),
+        Err(error) => error,
+    };
+    let is_free = matches!(&first, VpnProfile::OpenVpn(p) if p.unrelated_servers.is_some());
+    // While the VPN is on but not connected, this fails, because it would have to go around it.
+    if !is_free
+        || !matches!(
+            update_servers(app, SHORT_DOWNLOAD_LIMIT, Some(name)).await,
+            Ok(true)
+        )
+    {
+        return Err(error);
+    }
+    Connected::to(&profile()?).await
 }
 
 /// Loads the profiles, and connects again if the VPN was on when the app closed.
@@ -162,15 +188,20 @@ pub fn restore(app: &AppHandle) {
 
 /// Gets the current list of free servers once a week, while the app runs.
 async fn keep_servers_updated(app: AppHandle) {
+    let mut retry = RETRY_DOWNLOAD;
     loop {
         let age = std::fs::metadata(servers_file(&app))
             .and_then(|m| m.modified())
             .map(|time| time.elapsed().unwrap_or_default());
         if !age.is_ok_and(|age| age < UPDATE_SERVERS_EVERY) {
-            if let Err(error) = update_servers(&app).await {
+            if let Err(error) = update_servers(&app, DOWNLOAD_LIMIT, None).await {
                 eprintln!("Could not update the VPN servers: {error}");
+                tokio::time::sleep(retry).await;
+                retry = (retry * 2).min(CHECK_AGAIN);
+                continue;
             }
         }
+        retry = RETRY_DOWNLOAD;
         tokio::time::sleep(CHECK_AGAIN).await;
     }
 }
@@ -192,8 +223,13 @@ pub fn agent(app: &AppHandle, timeout: Duration) -> Result<ureq::Agent, String> 
         .into())
 }
 
-async fn update_servers(app: &AppHandle) -> Result<(), String> {
-    let agent = agent(app, Duration::from_secs(120))?;
+/// Returns whether the list has changed. It keeps the servers that are in use or `wanted`.
+async fn update_servers(
+    app: &AppHandle,
+    limit: Duration,
+    wanted: Option<&str>,
+) -> Result<bool, String> {
+    let agent = agent(app, limit)?;
     let download = move || agent.get(SERVERS_URL).call()?.body_mut().read_to_string();
     let json = tauri::async_runtime::spawn_blocking(download)
         .await
@@ -201,16 +237,18 @@ async fn update_servers(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let mut list = ServerList::parse_update(&json).ok_or("there are none in the new list")?;
     let active = app.state::<Vpn>().active.lock().unwrap().clone();
-    let text = {
+    let (before, text) = {
         let state = app.state::<AppState>();
         let mut core = state.0.lock().unwrap();
-        if let Some(name) = active {
-            list.keep(&core.vpn.servers, &name);
+        for name in active.as_deref().into_iter().chain(wanted) {
+            list.keep(&core.vpn.servers, name);
         }
-        core.vpn.servers = list;
-        core.vpn.servers.to_text()
+        let text = list.to_text();
+        let before = std::mem::replace(&mut core.vpn.servers, list);
+        (before.to_text(), text)
     };
-    write_private(&servers_file(app), text.as_bytes()).map_err(|e| e.to_string())
+    write_private(&servers_file(app), text.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(text != before)
 }
 
 /// Phones may close an app's sockets while it is in the background.
@@ -267,11 +305,13 @@ pub async fn connect_vpn(
     vpn: State<'_, Vpn>,
     name: String,
 ) -> Result<VpnStatus, String> {
+    // Ends an attempt that is still going, for example for the server used before.
+    vpn.cancel.notify_waiters();
     let _busy = vpn.busy.lock().await;
     set_state(&app, VpnState::Connecting);
     match vpn.start(&app, &name).await {
         Ok(()) => save(&app)?,
-        // If the VPN was on before, it stays on, so this does not make pages load directly.
+        // If the VPN was on before, it stays on with the server it had.
         Err(error) => {
             set_state(&app, VpnState::Error(error.clone()));
             return Err(error);

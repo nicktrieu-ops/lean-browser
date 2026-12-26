@@ -5,6 +5,7 @@
 mod common;
 
 use common::{carry_traffic, dial, request};
+use lean_browser_core::openvpn::UnrelatedServers;
 use lean_browser_core::{Login, VpnManager, VpnProfile};
 use lean_browser_tunnel::Tunnel;
 use std::process::Stdio;
@@ -27,13 +28,18 @@ impl Server {
 }
 
 async fn start_server(mode: &str, port: u16) -> Option<Server> {
+    start_server_with(&["-mode", mode], port).await
+}
+
+async fn start_server_with(args: &[&str], port: u16) -> Option<Server> {
     let Ok(script) = std::env::var("OVPNSERVER") else {
         println!("skipped: OVPNSERVER is not set");
         return None;
     };
     let conf = std::env::temp_dir().join(format!("lean-ovpn-{port}.ovpn"));
     let mut child = Command::new(script)
-        .args(["-mode", mode, "-port", &port.to_string(), "-conf"])
+        .args(args)
+        .args(["-port", &port.to_string(), "-conf"])
         .arg(&conf)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -253,15 +259,67 @@ async fn finds_a_server_that_works_among_unrelated_ones() {
     let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = silent.local_addr().unwrap().port();
     let dead = format!("remote 127.0.0.1 {port} tcp\nremote 127.0.0.1 1 tcp\n");
-    let mut profile = VpnProfile::parse("test", &(dead + &server.config)).unwrap();
-    let VpnProfile::OpenVpn(openvpn) = &mut profile else {
-        unreachable!()
-    };
-    openvpn.unrelated_servers = true;
+    let profile = unrelated(&(dead + &server.config));
     let tunnel = timeout(Duration::from_secs(8), Tunnel::start(&profile, 0));
     let tunnel = tunnel.await.unwrap().unwrap();
     assert_eq!(tunnel.server(), "127.0.0.1:21012");
     carry_traffic(&tunnel, 1_000_000).await;
+}
+
+fn unrelated(config: &str) -> VpnProfile {
+    let mut profile = VpnProfile::parse("test", config).unwrap();
+    let VpnProfile::OpenVpn(openvpn) = &mut profile else {
+        unreachable!()
+    };
+    openvpn.unrelated_servers = Some(UnrelatedServers {
+        site: "lean.vpn:80".into(),
+        prefer_first: false,
+        none_works: "None works".into(),
+    });
+    profile
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moves_on_from_servers_that_lead_nowhere_or_go_away() {
+    let shared = ["-mode", "crypt", "-keys", "shared"];
+    let nowhere = [&shared[..], &["-nowhere"]].concat();
+    // One after the other, since the first makes the keys.
+    let Some(first) = start_server_with(&nowhere, 21013).await else {
+        return;
+    };
+    let second = start_server_with(&shared, 21014).await.unwrap();
+    let error = Tunnel::start(&unrelated(&first.config), 0).await.err();
+    assert_eq!(error.unwrap(), "None works");
+
+    let third = start_server_with(&shared, 21015).await.unwrap();
+    let others = "remote 127.0.0.1 21014\nremote 127.0.0.1 21015\n";
+    let profile = unrelated(
+        &first
+            .config
+            .replace("nobind\n", &format!("nobind\n{others}")),
+    );
+    let tunnel = Tunnel::start(&profile, 0).await.unwrap();
+    let port = |tunnel: &Tunnel| tunnel.server().rsplit(':').next().unwrap().to_string();
+    let used = port(&tunnel);
+    assert!(["21014", "21015"].contains(&used.as_str()), "{used}");
+    let ip = |port: &str| address(port.parse().unwrap()).into_bytes();
+    assert_eq!(request(&tunnel, "GET /ip", b"").await, ip(&used));
+
+    let (gone, stays) = if used == "21014" {
+        (second, third)
+    } else {
+        (third, second)
+    };
+    gone.stop().await;
+    timeout(Duration::from_secs(20), async {
+        while port(&tunnel) == used || !tunnel.is_up() {
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("did not move to the other server");
+    assert_eq!(request(&tunnel, "GET /ip", b"").await, ip(&port(&tunnel)));
+    stays.stop().await;
 }
 
 /// The files of VPN Gate share a client certificate in an old form.
