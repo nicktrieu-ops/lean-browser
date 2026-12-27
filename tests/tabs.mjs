@@ -17,6 +17,12 @@ const home = mkdtempSync(join(tmpdir(), "lean-tabs-"));
 mkdirSync(join(home, "Files"));
 mkdirSync(join(home, "config"));
 writeFileSync(join(home, "config/user-dirs.dirs"), 'XDG_DOWNLOAD_DIR="$HOME/Files"\n');
+mkdirSync(join(home, "config/google-chrome/Default"), { recursive: true });
+writeFileSync(join(home, "config/google-chrome/Default/Bookmarks"), JSON.stringify({
+  roots: { bookmark_bar: { type: "folder", name: "Bar", children: [
+    { type: "url", name: "From Chrome", url: "https://example.com/chrome" },
+  ] } },
+}));
 
 const page = (title, body = "") => `<!DOCTYPE html><title>${title}</title>
 <body style="margin:0;height:100vh;font:28px sans-serif">${body || title}
@@ -33,6 +39,7 @@ const PAGES = {
   "/second": page("Second page", "a needle in a haystack"),
   "/third": page("Third page"),
   "/popup": page("Popup"),
+  "/article": page("Article", `<nav><a href="/first">menu</a></nav><h1>Article</h1><p>${"Plenty to read here. ".repeat(20)}</p>`),
 };
 
 const said = [];
@@ -109,6 +116,15 @@ async function isInFront(title, letter, times = 1) {
   await until(`${title} loaded ${times} time(s)`, () => loads(title) === times);
 }
 
+/** Runs an entry of the command list. */
+async function command(name) {
+  keys("ctrl+k");
+  await wait(400);
+  type(name);
+  await wait(300);
+  keys("Tab", "Return");
+}
+
 async function test() {
   run("openbox", []);
   await wait(500);
@@ -165,6 +181,29 @@ async function test() {
 
   await go(`${base}/file`);
   await until("a file is saved in the Downloads folder", () => existsSync(join(home, "Files/notes.txt")));
+
+  await go(`${base}/article`);
+  await until("the article opens", () => loads("Article"));
+  await wait(1000);
+  await command("reader");
+  await wait(1500);
+  shot("reader");
+  x("key", "f");
+  await wait(500);
+  if (heard("Article", "key f").length) finish("the page still has the keyboard in Reader Mode");
+  await command("reader");
+  await wait(700);
+  x("mousemove", 700, 600, "click", 1);
+  await until("the page is back after Reader Mode, without loading again", () => heard("Article", "click").length);
+  if (loads("Article") !== 1) finish("Reader Mode loaded the page again");
+
+  await command("import bookmarks");
+  await until("the bookmarks of Chrome are imported", () => {
+    const saved = join(home, "data/dev.leanbrowser.app/browser.json");
+    return JSON.parse(readFileSync(saved, "utf8")).bookmarks.some((b) => b.title === "From Chrome");
+  });
+  shot("bookmarks");
+  keys("Escape");
 
   await go(`${base}/silent`);
   await wait(13500);

@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.view.View
@@ -35,13 +36,16 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.File
 import java.util.concurrent.Executor
+import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 @InvokeArg
 class NavigateArgs {
     lateinit var url: String
     var script: String = ""
+    var startScript: String = ""
     var x: Double = 0.0
     var y: Double = 0.0
     var width: Double = 0.0
@@ -60,6 +64,23 @@ class SetBoundsArgs {
 @InvokeArg
 class SetProxyArgs {
     var port: Int = 0
+}
+
+@InvokeArg
+class AskArgs {
+    lateinit var script: String
+}
+
+@InvokeArg
+class SaveVideoArgs {
+    lateinit var video: String
+    var audio: String? = null
+    lateinit var name: String
+}
+
+@InvokeArg
+class OpenVideoArgs {
+    lateinit var place: String
 }
 
 @InvokeArg
@@ -124,7 +145,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(NavigateArgs::class.java)
         activity.runOnUiThread {
             script = args.script
-            val view = page ?: createPage().also { page = it }
+            val view = page ?: createPage(args.startScript).also { page = it }
             place(view, args.x, args.y, args.width, args.height)
             setVisible(true)
             // A new view has no size until Android lays it out, and the page would start at 0 x 0.
@@ -216,6 +237,46 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread { invoke.resolve(JSObject().apply { put("url", page?.url) }) }
     }
 
+    /** Runs a script in the page and returns its answer as JSON. */
+    @Command
+    fun ask(invoke: Invoke) {
+        val args = invoke.parseArgs(AskArgs::class.java)
+        activity.runOnUiThread {
+            val answer = { json: String? -> invoke.resolve(JSObject().apply { put("json", json ?: "") }) }
+            page?.evaluateJavascript(args.script) { answer(it) } ?: answer(null)
+        }
+    }
+
+    @Command
+    fun saveVideo(invoke: Invoke) {
+        val args = invoke.parseArgs(SaveVideoArgs::class.java)
+        // Copying a long video takes a while.
+        thread {
+            try {
+                val place = VideoSaver.save(activity, File(args.video), args.audio?.let { File(it) }, args.name)
+                invoke.resolve(JSObject().apply { put("place", place.toString()) })
+            } catch (e: Exception) {
+                invoke.reject("The video could not be saved: ${e.message ?: e}")
+            }
+        }
+    }
+
+    @Command
+    fun openVideo(invoke: Invoke) {
+        val place = Uri.parse(invoke.parseArgs(OpenVideoArgs::class.java).place)
+        if (place.scheme != "content") {
+            invoke.reject("The video is in ${place.path}")
+            return
+        }
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(place, activity.contentResolver.getType(place))
+        try {
+            activity.startActivity(view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            invoke.resolve()
+        } catch (_: ActivityNotFoundException) {
+            invoke.reject("No app on this phone plays the video")
+        }
+    }
+
     @Command
     fun back(invoke: Invoke) = onPage(invoke) { it.goBack() }
 
@@ -276,7 +337,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createPage(): WebView {
+    private fun createPage(startScript: String): WebView {
         val view = WebView(activity)
         view.settings.apply {
             javaScriptEnabled = true
@@ -288,6 +349,9 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        if (startScript.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(view, startScript, setOf("*"))
         }
         if (usesProxy) WebViewCompat.addDocumentStartJavaScript(view, BLOCK_WEBRTC, setOf("*"))
         view.webViewClient = PageClient()

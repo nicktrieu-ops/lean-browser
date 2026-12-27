@@ -69,6 +69,14 @@
       }
       case "list_bookmarks":
         return local.bookmarks;
+      case "import_bookmarks": {
+        const found = args.found.filter((b) => !local.bookmarks.some((old) => old.url === b.url));
+        local.bookmarks.push(...found);
+        return found.length;
+      }
+      case "import_from_browsers":
+      case "export_bookmarks":
+        throw new Error("This only works in the LeanBrowser app, not in this preview.");
       case "remove_bookmark":
         local.bookmarks = local.bookmarks.filter((b) => b.url !== args.url);
         return local.bookmarks;
@@ -104,7 +112,10 @@
   };
   let activeWorkspace = "personal";
   let tabSeq = 1;
+  const isPhone = /Android|iPhone|iPad/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
   let readerMode = false;
+  /** What Reader Mode shows, or null if the page has no article. */
+  let article = null;
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -125,7 +136,8 @@
     readerBtn: $("reader-btn"),
     readerView: $("reader-view"),
     readerTitle: $("reader-title"),
-    readerUrl: $("reader-url"),
+    readerMeta: $("reader-meta"),
+    readerText: $("reader-text"),
     readerCloseBtn: $("reader-close-btn"),
     bookmarkBtn: $("bookmark-btn"),
     bookmarksBar: $("bookmarks-bar"),
@@ -172,6 +184,7 @@
     findResult: $("find-result"),
     security: $("security-indicator"),
     vpnFeedback: $("vpn-feedback"),
+    vpnAnotherBtn: $("vpn-another-btn"),
     vpnRemoveBtn: $("vpn-remove-btn"),
     vpnFreeNote: $("vpn-free-note"),
     vpnFile: $("vpn-file"),
@@ -547,8 +560,7 @@
       els.newTabPage.classList.add("hidden");
       els.webFrame.classList.add("hidden");
       els.readerView.classList.remove("hidden");
-      els.readerTitle.textContent = tab.title === "New Tab" ? "LeanBrowser Reader Mode" : tab.title;
-      els.readerUrl.textContent = tab.url;
+      renderArticle(tab);
       if (isTauri) page("hide_native_webview").catch(() => {});
       return;
     }
@@ -649,6 +661,39 @@
     }).catch(() => {});
   }
 
+  async function toggleReader() {
+    const tab = currentTab();
+    if (!readerMode) {
+      if (!tab || tab.url === "about:blank") return setStatus("Open an article first");
+      // Until the page is there, the page area still has the one before.
+      article = opening || loadPending ? null : await call("read_page").catch(() => null);
+      if (tab !== currentTab()) return;
+    }
+    readerMode = !readerMode;
+    togglePanel(null);
+    syncViewport();
+  }
+
+  function renderArticle(tab) {
+    const parts = article?.parts || [];
+    els.readerTitle.textContent = article?.title || tab.title;
+    els.readerMeta.textContent = parts.length
+      ? `${article.from} · ${Math.ceil(parts.reduce((n, p) => n + p.text.split(/\s+/).length, 0) / 230)} min read`
+      : "There is no article on this page, or it is still loading. Close Reader Mode to see the page.";
+    els.readerText.replaceChildren();
+    for (const { kind, text } of parts) {
+      let parent = els.readerText;
+      if (kind === "li") {
+        if (parent.lastChild?.tagName !== "UL") parent.append(document.createElement("ul"));
+        parent = parent.lastChild;
+      }
+      const el = document.createElement(kind);
+      el.textContent = text;
+      parent.append(el);
+    }
+    els.readerView.scrollTop = 0;
+  }
+
   function togglePanel(id, forceOpen = null) {
     for (const pid of PANEL_IDS) {
       const el = $(pid);
@@ -693,13 +738,16 @@
       els.bookmarksPanelList.innerHTML = `<div class="empty-msg">No bookmarks yet.</div>`;
       return;
     }
-    for (const bm of list) {
-      const chip = document.createElement("button");
-      chip.className = "bm-item";
-      chip.textContent = bm.title;
-      chip.title = bm.url;
-      chip.addEventListener("click", () => navigate(bm.url));
-      els.bmItems.appendChild(chip);
+    for (const [i, bm] of list.entries()) {
+      // An imported list can have thousands, and the bar has room for a few.
+      if (i < 30) {
+        const chip = document.createElement("button");
+        chip.className = "bm-item";
+        chip.textContent = bm.title;
+        chip.title = bm.url;
+        chip.addEventListener("click", () => navigate(bm.url));
+        els.bmItems.appendChild(chip);
+      }
 
       const row = document.createElement("button");
       row.className = "list-item";
@@ -712,6 +760,46 @@
       });
       els.bookmarksPanelList.appendChild(row);
     }
+  }
+
+  /** Runs an import or export of bookmarks, and says below the buttons how it went. */
+  async function moveBookmarks(work) {
+    const feedback = $("bm-feedback");
+    try {
+      feedback.textContent = await work();
+      await renderBookmarks();
+    } catch (err) {
+      feedback.textContent = err.message || String(err);
+    }
+  }
+
+  const imported = (count) =>
+    count ? `Added ${count.toLocaleString()} bookmark${count === 1 ? "" : "s"}.` : "You already have all of these bookmarks.";
+
+  const importFromBrowsers = () => moveBookmarks(async () => imported(await call("import_from_browsers")));
+
+  /** Reads the file that every browser makes when it exports bookmarks. */
+  async function importBookmarksFile(file) {
+    const page = new DOMParser().parseFromString(await file.text(), "text/html");
+    const found = [...page.querySelectorAll("a[href]")]
+      .map((a) => ({ title: a.textContent.trim() || a.getAttribute("href"), url: a.getAttribute("href") }))
+      .filter((b) => /^https?:\/\//i.test(b.url));
+    if (!found.length) throw new Error("There are no bookmarks in this file. Choose the .html file that your other browser exported.");
+    return imported(await call("import_bookmarks", { found }));
+  }
+
+  /** Says on the new tab page that there is a newer version. The app never installs one by itself. */
+  async function checkUpdate() {
+    if (/iPhone|iPad/.test(navigator.userAgent)) return;
+    const update = await call("check_update");
+    if (!update || localStorage.getItem("skipped-version") === update.version) return;
+    $("update-text").textContent = `LeanBrowser ${update.version} is out.`;
+    $("update-note").classList.remove("hidden");
+    $("update-btn").onclick = () => navigate(update.url);
+    $("update-close-btn").onclick = () => {
+      localStorage.setItem("skipped-version", update.version);
+      $("update-note").classList.add("hidden");
+    };
   }
 
   async function renderHistory() {
@@ -943,6 +1031,10 @@
       els.vpnProfileSelect.replaceChildren(...vpnOptions(status, chosen));
     }
 
+    const failed = state === "Error" && !isOn && els.vpnProfileSelect.value !== BEST_SERVER;
+    els.vpnAnotherBtn.classList.toggle("hidden", !isFree || !(isOn || failed));
+    els.vpnAnotherBtn.textContent = isOn ? "Try another server" : "Use the best available server";
+
     renderVpnLogin(profilesChanged || activeChanged);
 
     // Turning the VPN on or off closes all pages, so they open again the new way.
@@ -1002,6 +1094,22 @@
     }
     if (vpnStatus.active_profile) els.vpnProfileSelect.value = vpnStatus.active_profile;
     renderVpnLogin(true);
+  }
+
+  /** Leaves a slow server, or one that a site refuses. The old one stays in use until another works. */
+  async function useAnotherServer() {
+    const before = vpnStatus.active_profile;
+    els.vpnAnotherBtn.disabled = true;
+    const change = changeVpn("connect_vpn", { name: BEST_SERVER }, "Connected to another VPN server");
+    els.vpnFeedback.textContent = "Looking for another server. This can take a minute.";
+    const done = await change;
+    els.vpnAnotherBtn.disabled = false;
+    if (!done) return;
+    els.vpnFeedback.textContent = "";
+    if (before !== BEST_SERVER) return;
+    // Every new connection closes the pages, also when the choice in the list stays the same.
+    Object.values(workspaces).forEach((w) => w.tabs.forEach((t) => (t.started = false)));
+    syncViewport();
   }
 
   /** Some .ovpn files name other files, such as ca.crt. Puts those that were chosen with it inside. */
@@ -1157,7 +1265,15 @@
     { label: "New Tab", hint: "Ctrl/⌘ T", run: () => openNewTab() },
     { label: "Reopen Closed Tab", hint: "Ctrl/⌘ Shift T", run: () => reopenTab() },
     { label: "Find on Page", hint: "Ctrl/⌘ F", run: () => openFind() },
-    { label: "Toggle Reader Mode", hint: "Firefox-style", run: () => { readerMode = !readerMode; syncViewport(); } },
+    { label: "Toggle Reader Mode", hint: "Firefox-style", run: () => toggleReader() },
+    ...(isPhone ? [] : [{
+      label: "Import Bookmarks",
+      hint: "Chrome, Edge, Brave…",
+      run: () => {
+        togglePanel("bookmarks-panel", true);
+        importFromBrowsers();
+      },
+    }]),
     { label: "Open Video Downloader", hint: "Downloads", run: () => togglePanel("download-panel", true) },
     { label: "Open Shields & Ad Blocker", hint: "Brave-style", run: () => togglePanel("shield-panel", true) },
     { label: "Open VPN", hint: "Built-in", run: () => togglePanel("vpn-panel", true) },
@@ -1208,8 +1324,6 @@
       els.paletteList.appendChild(go);
     }
   }
-
-  const isPhone = /Android|iPhone|iPad/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
 
   /** Moves the keyboard from the page to a field up here. */
   function focusField(field) {
@@ -1412,6 +1526,15 @@
     await renderBookmarks();
     togglePanel("bookmarks-panel");
   });
+  $("bm-browsers-btn").addEventListener("click", importFromBrowsers);
+  $("bm-export-btn").addEventListener("click", () =>
+    moveBookmarks(async () => `Saved in Downloads as "${await call("export_bookmarks")}".`));
+  $("bm-file-btn").addEventListener("click", () => $("bm-file").click());
+  $("bm-file").addEventListener("change", ({ target }) => {
+    const [file] = target.files;
+    target.value = "";
+    if (file) moveBookmarks(() => importBookmarksFile(file));
+  });
   $("sb-history").addEventListener("click", showHistory);
   $("clear-history-btn").addEventListener("click", async () => {
     await call("clear_history");
@@ -1440,6 +1563,7 @@
   els.newTabBtn.addEventListener("click", openNewTab);
   els.cmdPaletteBtn.addEventListener("click", openPalette);
   els.backBtn.addEventListener("click", () => {
+    if (readerMode) return toggleReader();
     if (isTauri) {
       call("native_back").catch(() => {});
       return;
@@ -1535,15 +1659,9 @@
     else if (tile?.dataset.url) navigate(tile.dataset.url);
   });
 
-  els.readerBtn.addEventListener("click", () => {
-    readerMode = !readerMode;
-    syncViewport();
-    setStatus(readerMode ? "Reader Mode enabled" : "Reader Mode exited");
-  });
-  els.readerCloseBtn.addEventListener("click", () => {
-    readerMode = false;
-    syncViewport();
-  });
+  for (const button of [els.readerBtn, els.readerCloseBtn, $("settings-reader-btn")]) {
+    button.addEventListener("click", toggleReader);
+  }
 
   els.bookmarkBtn.addEventListener("click", toggleBookmark);
 
@@ -1631,6 +1749,8 @@
     if (vpnStatus.active_profile && vpnStatus.active_profile !== name) switchVpn(name);
   });
 
+  els.vpnAnotherBtn.addEventListener("click", useAnotherServer);
+
   els.vpnRemoveBtn.addEventListener("click", () => {
     const name = els.vpnProfileSelect.value;
     changeVpn("remove_vpn_profile", { name }, `VPN file removed: ${name}`);
@@ -1694,6 +1814,9 @@
     });
   }
 
+  // Not in the styles, because iPhones show hidden choices of a list.
+  document.querySelectorAll(isPhone ? ".computers-only" : ".phones-only").forEach((el) => el.remove());
+
   // Boot
   setTheme(localStorage.getItem("theme") || "dark");
   if (localStorage.getItem("bookmarks-bar") === "off") showBookmarksBar(false);
@@ -1705,6 +1828,7 @@
   loadSearchEngine().catch(() => {});
   loadPartners().catch(() => {});
   loadAds().catch(() => {});
+  checkUpdate().catch(() => {}); // Without the internet, it asks again at the next start.
   loadBanner().catch(() => {}); // Fails on computers, which have none.
   call("startup_url").then((url) => {
     if (!url) return;

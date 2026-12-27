@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -71,6 +72,36 @@ impl BrowserStore {
                 url,
             });
         }
+    }
+
+    /// Adds the web pages among these that are not bookmarks yet, and returns how many that were.
+    pub fn import_bookmarks(&mut self, found: Vec<Bookmark>) -> usize {
+        let before = self.bookmarks.len();
+        let mut known: HashSet<String> = self.bookmarks.iter().map(|b| b.url.clone()).collect();
+        for Bookmark { title, url } in found {
+            let web = url.starts_with("http://") || url.starts_with("https://");
+            if web && known.insert(url.clone()) {
+                let title = if title.trim().is_empty() { url.clone() } else { title };
+                self.bookmarks.push(Bookmark { title, url });
+            }
+        }
+        self.bookmarks.len() - before
+    }
+
+    /// The bookmarks as a file that every browser can import.
+    pub fn bookmarks_file(&self) -> String {
+        let safe = |text: &str| {
+            text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+        };
+        let mut file = String::from(
+            "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n\
+             <META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n\
+             <TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+        );
+        for Bookmark { title, url } in &self.bookmarks {
+            file += &format!("<DT><A HREF=\"{}\">{}</A>\n", safe(url), safe(title));
+        }
+        file + "</DL><p>\n"
     }
 
     pub fn remove_bookmark(&mut self, url: &str) {
@@ -205,6 +236,27 @@ fn encode_query(text: &str) -> String {
     encoded
 }
 
+/// Reads the `Bookmarks` file of Chrome, Edge, Brave and other browsers that are made from Chrome.
+pub fn parse_chrome_bookmarks(json: &str) -> Vec<Bookmark> {
+    fn collect(node: &serde_json::Value, found: &mut Vec<Bookmark>) {
+        let text = |name| node.get(name).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        if text("type") == "url" {
+            found.push(Bookmark { title: text("name"), url: text("url") });
+        }
+        for child in node.get("children").and_then(|v| v.as_array()).into_iter().flatten() {
+            collect(child, found);
+        }
+    }
+    let file: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let mut found = Vec::new();
+    for name in ["bookmark_bar", "other", "synced"] {
+        if let Some(root) = file.get("roots").and_then(|roots| roots.get(name)) {
+            collect(root, &mut found);
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +344,24 @@ mod tests {
             store.record_history("Page", format!("https://example.com/{i}"), i);
         }
         assert_eq!(store.history.len(), 500);
+    }
+
+    #[test]
+    fn brings_bookmarks_from_other_browsers_and_back() {
+        let chrome = r#"{"roots": {"bookmark_bar": {"type": "folder", "children": [
+            {"type": "url", "name": "A <b> & \"c\"", "url": "https://a.example/?x=1&y=2"},
+            {"type": "folder", "name": "More", "children": [{"type": "url", "name": "", "url": "http://b.example/"}]}
+        ]}, "other": {"children": [{"type": "url", "name": "Script", "url": "javascript:alert(1)"}]}}}"#;
+        let found = parse_chrome_bookmarks(chrome);
+        assert_eq!(found.len(), 3);
+        let mut store = BrowserStore { bookmarks: vec![], ..Default::default() };
+        store.add_bookmark("Mine", "http://b.example/");
+        assert_eq!(store.import_bookmarks(found.clone()), 1);
+        assert_eq!(store.import_bookmarks(found), 0);
+        assert_eq!(store.bookmarks[0].title, "Mine");
+        let file = store.bookmarks_file();
+        let line = r#"<DT><A HREF="https://a.example/?x=1&amp;y=2">A &lt;b&gt; &amp; &quot;c&quot;</A>"#;
+        assert!(file.contains(line), "{file}");
+        assert!(parse_chrome_bookmarks("nonsense").is_empty());
     }
 }

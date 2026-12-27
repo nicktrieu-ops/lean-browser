@@ -11,7 +11,7 @@ A fast, lean, zero-bloat internet browser MVP built on a **shared Rust core** + 
   - `servers.rs`: The list of free VPN servers in `servers/`, and its updates.
   - `store.rs`: Lightweight JSON-backed bookmarks, capped history (500 entries), settings, and omni-bar URL/search resolver.
 - **`tunnel/`** — WireGuard and OpenVPN tunnel that runs inside the app, without admin rights (`boringtun`, an OpenVPN client on `rustls`, and `smoltcp`). See [VPN](#vpn).
-- **`downloads/`** — Runs `yt-dlp` on computers, and gets it and what it needs. See [Video downloads](#video-downloads).
+- **`downloads/`** — Runs `yt-dlp` on computers, and gets it and what it needs. Saves videos by itself on phones. See [Video downloads](#video-downloads).
 - **`src-tauri/`** — Thin Tauri v2 shell for desktop and mobile, exposing IPC commands for the UI.
 - **`browser-view/`** — The native web page view for Android (`WebView`, Kotlin) and iOS (`WKWebView`, Swift), where Tauri has no child webviews.
 - **`ui/`** — Zero-framework HTML/CSS/JS chrome with tabs, omni-bar, Shield popover, Video Downloader drawer, VPN panel, and Chrome's main keyboard shortcuts.
@@ -23,7 +23,11 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
 - **macOS, iOS and Linux:** WebKit gets the rules in advance and does the blocking by itself, which costs pages no time. It also hides the empty places that ads leave.
 - **Windows and Android:** The page view asks about each request (`WebResourceRequested`, `shouldInterceptRequest`).
 - **The count** has every blocked request on Windows and Android. WebKit does not say what it blocks, so on the others it only has the scripts, images and frames that did not load, and the real number is higher.
-- Ads that a site serves like its own content, such as the ones in YouTube videos, still show.
+- **YouTube** sends its video ads from the same place as its videos, so rules can't tell them apart. A script in its pages
+  (`src-tauri/src/shield/youtube.js`) takes the ads out of what the player reads, and skips one that starts all the same.
+  YouTube changes often, so this can stop working until the script is updated. `node tests/youtube.mjs` checks the script,
+  but not against the real YouTube.
+- Ads that other sites serve like their own content still show.
 
 ## Platforms
 
@@ -39,7 +43,7 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
 - **iPhone and iPad:** Apple only lets signed apps run on a device, which needs an Apple Developer account.
 - **Android updates:** add the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` so every
   release is signed with the same key. Without them a new version only installs after removing the old one.
-- **Video downloads** use `yt-dlp`, so they only work on desktop.
+- **Video downloads** use `yt-dlp` on computers. On phones they work on fewer sites, see [Video downloads](#video-downloads).
 
 ## Tabs, links and history
 - On computers every tab has its own page view, so a page keeps running while you use another tab. On phones all tabs
@@ -49,6 +53,12 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
 - The address bar suggests your bookmarks and past pages. What you type goes to Google only when you search.
 - Files from pages go to your Downloads folder.
 - The open tabs come back after the app closes or crashes. Each one loads once you choose it.
+- **Bookmarks** come over from Chrome, Edge, Brave, Vivaldi and Opera on the same computer with one button in the Bookmarks
+  panel, and from any other browser through the `.html` file that it exports. They are copied once, not kept in sync.
+- **Reader Mode** shows only the title and text of an article, without pictures.
+- If a page crashes, it loads again by itself, but not twice within 30 seconds.
+- **New versions.** At launch the app asks GitHub for the latest release, through the VPN if that is on, and says so on the
+  start page if there is a newer one. It installs nothing by itself. Not on iPhones, which can't install it from there.
 - Bookmarks and the last 500 pages are kept in `browser.json` in the app's data folder.
 
 `node tests/tabs.mjs <app>` checks these in the Linux app with real clicks and keys.
@@ -63,11 +73,12 @@ other files, such as `ca.crt`, choose them together with it.
   sites you visit, and may keep records. Their files also accept any server with a certificate from Let's Encrypt, so
   someone in control of your network could pose as one. Sites that use https stay encrypted either way.
 - **Spreading out.** The app tries the free servers in a random order that favors fast ones, so people don't all end up
-  on the same server. If the connection breaks, it first tries the server it was using.
+  on the same server. The speed is what VPN Gate measured, shared by the people who were on the server when the list was
+  made. If the connection breaks, it first tries the server it was using.
 - **Servers that don't work.** Volunteers' servers come and go. A free server counts as connected only once Google can be
   reached through it. If yours doesn't work or goes away, another one in the same country takes over, and the panel says
   which one is in use. If none works while you connect, the app gets the latest list and tries once more.
-- **Changing servers.** Choose another one while the VPN is on. The old one stays in use until the new one works.
+- **Changing servers.** Press "Try another server", or choose one, while the VPN is on. The old one stays in use until the new one works.
 - **Updates.** The app gets the current list from GitHub by itself once a week, through the VPN if that is on. It only
   takes addresses from it, no other settings. `node tests/update-servers.mjs` refreshes the list that ships with the app.
 - It covers the pages and video downloads in LeanBrowser, not other apps. "Open in system browser" goes outside it.
@@ -99,7 +110,9 @@ until you press "Change" in the Video Downloader panel or the folder is gone.
 - It does not save copy-protected (DRM) video, live streams that are still going on, or videos that a site only shows
   after signing in.
 - With the VPN on, downloads and the tools go through it.
-- Phones do not let apps run such tools, so there it only says so.
+- **Phones** do not let apps run such tools. There the app saves videos by itself (`downloads/src/direct.rs`), to the Files app or
+  the gallery: those that a page has as a file or as an HLS stream. It does not save from YouTube or other sites that hide
+  their videos, or DASH streams, and has no "only the sound".
 
 `DOWNLOAD_TEST=1 cargo test -p lean-browser-downloads` gets the real tools and saves videos from a local web server.
 

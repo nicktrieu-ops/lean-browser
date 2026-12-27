@@ -66,6 +66,25 @@ pub async fn stats(app: &AppHandle) -> AdBlockStats {
     app.state::<Shield>().blocker.lock().unwrap().stats()
 }
 
+/// Keeps ads out of YouTube's videos. Has to run before anything of the page does.
+pub const YOUTUBE: &str = include_str!("youtube.js");
+
+/// Turns `YOUTUBE` on or off in the page that is open. It reads this before the page starts, when
+/// nothing else can tell it, so a page that was opened the other way loads once more.
+pub fn youtube_switch(app: &AppHandle) -> String {
+    let ads = if app.state::<Shield>().blocker.lock().unwrap().enabled { "off" } else { "on" };
+    format!(
+        r#"(() => {{
+  if (!/(^|\.)youtube(-nocookie)?\.com$/.test(location.hostname)) return;
+  try {{
+    if ((localStorage.getItem("__leanBrowserAds") || "off") === "{ads}") return;
+    localStorage.setItem("__leanBrowserAds", "{ads}");
+    if (localStorage.getItem("__leanBrowserAds") === "{ads}") location.reload();
+  }} catch {{}}
+}})();"#
+    )
+}
+
 /// Applies to the open pages once they load again.
 pub fn change(app: &AppHandle, change: impl FnOnce(&mut AdBlocker)) {
     change(&mut app.state::<Shield>().blocker.lock().unwrap());

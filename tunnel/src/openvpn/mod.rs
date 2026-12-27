@@ -31,8 +31,8 @@ const HEAD_START_OF_CHOSEN: Duration = Duration::from_secs(4);
 /// After this many without success, the rest follow faster.
 const PATIENT_TRIES: usize = 8;
 const SHORT_HEAD_START: Duration = Duration::from_millis(500);
-/// Counted as the speed of a server that has none in the list, in bits per second.
-const UNKNOWN_SPEED: u64 = 1_000_000;
+/// Counted as the speed for each person on a server that has none in the list, in bits per second.
+const UNKNOWN_SPEED: u64 = 20_000;
 
 type Connecting = Pin<Box<dyn Future<Output = Result<Session, String>> + Send>>;
 
@@ -306,10 +306,11 @@ mod tests {
             assert_eq!(order.len(), profile.remotes.len());
             *first.entry(order[0].clone()).or_insert(0) += 1;
         }
-        let total: u64 = list.servers().iter().map(|s| s.speed).sum();
-        for (server, remote) in list.servers().iter().zip(&profile.remotes) {
+        let speeds = &profile.unrelated_servers.as_ref().unwrap().speeds;
+        let total: u64 = speeds.iter().sum();
+        for (&speed, remote) in speeds.iter().zip(&profile.remotes) {
             let share = *first.get(&remote.to_string()).unwrap_or(&0) as f64 / users as f64;
-            let fair = server.speed as f64 / total as f64;
+            let fair = speed as f64 / total as f64;
             assert!((share - fair).abs() < 0.03, "{remote}: {share}, not {fair}");
         }
     }

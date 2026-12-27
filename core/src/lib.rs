@@ -3,8 +3,10 @@ pub mod ads;
 pub mod downloader;
 pub mod openvpn;
 pub mod partners;
+pub mod reader;
 pub mod servers;
 pub mod store;
+pub mod update;
 pub mod vpn;
 
 pub use adblock::{AdBlockStats, AdBlocker};
@@ -14,6 +16,7 @@ pub use downloader::{
     PageVideo,
 };
 pub use openvpn::{Login, OpenVpnProfile};
+pub use reader::{Article, READER_SCAN};
 pub use servers::{Server, ServerList, BEST};
 pub use store::{Bookmark, BrowserSettings, BrowserStore, HistoryEntry};
 pub use vpn::{IpNet, VpnManager, VpnProfile, VpnState, VpnStatus, WireGuardProfile};

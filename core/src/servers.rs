@@ -10,6 +10,8 @@ use std::net::Ipv4Addr;
 const BUILT_IN: &str = include_str!("../servers/servers.tsv");
 const SHARED: &str = include_str!("../servers/servers.ovpn");
 const MOST: usize = 500;
+/// For a list that does not say how many people are on a server: about the middle of those that do.
+const USUAL_SESSIONS: u64 = 60;
 /// What LeanBrowser searches with, so a server that does not lead there is of no use.
 const SITE: &str = "www.google.com:443";
 
@@ -23,12 +25,15 @@ pub struct Server {
     pub country: String,
     /// In bits per second, as measured by VPN Gate.
     pub speed: u64,
+    /// How many people were on it when the list was made.
+    #[serde(skip)]
+    sessions: u64,
     #[serde(skip)]
     remote: String,
 }
 
 impl Server {
-    fn new(country: &str, host: &str, port: &str, proto: &str, speed: &str) -> Option<Self> {
+    fn new(country: &str, host: &str, port: &str, proto: &str, speed: &str, sessions: &str) -> Option<Self> {
         let host: Ipv4Addr = host.parse().ok()?;
         let port: u16 = port.parse().ok()?;
         let local = host.is_private()
@@ -45,8 +50,15 @@ impl Server {
             name: format!("{country} {host}:{port}"),
             country: country.into(),
             speed: speed.parse().unwrap_or(0),
+            sessions: sessions.parse().unwrap_or(USUAL_SESSIONS),
             remote: format!("remote {host} {port} {proto}"),
         })
+    }
+
+    /// What one more person can expect of it. Not everyone loads something at the same time, and the
+    /// number of people is out of date, so an empty server does not get all of the new ones.
+    fn speed_each(&self) -> u64 {
+        self.speed / (self.sessions + 5)
     }
 }
 
@@ -66,7 +78,7 @@ impl ServerList {
         Self::collect(text.lines().map(|line| {
             let mut parts = line.split('\t');
             let mut next = || parts.next();
-            Server::new(next()?, next()?, next()?, next()?, next()?)
+            Server::new(next()?, next()?, next()?, next()?, next()?, next().unwrap_or(""))
         }))
     }
 
@@ -76,6 +88,8 @@ impl ServerList {
         struct Entry {
             countryshort: String,
             speed: String,
+            #[serde(default)]
+            numvpnsessions: String,
             openvpn_configdata_base64: String,
         }
         let data: serde_json::Value = serde_json::from_str(json).ok()?;
@@ -95,6 +109,7 @@ impl ServerList {
                 remote.next()?,
                 words("proto")?.next()?,
                 &entry.speed,
+                &entry.numvpnsessions,
             )
         }))
     }
@@ -112,7 +127,7 @@ impl ServerList {
     pub fn to_text(&self) -> String {
         let line = |s: &Server| {
             let remote = s.remote.trim_start_matches("remote ").replace(' ', "\t");
-            format!("{}\t{remote}\t{}\n", s.country, s.speed)
+            format!("{}\t{remote}\t{}\t{}\n", s.country, s.speed, s.sessions)
         };
         self.0.iter().map(line).collect()
     }
@@ -157,7 +172,7 @@ impl ServerList {
         profile.unrelated_servers = Some(UnrelatedServers {
             site: SITE.into(),
             prefer_first: name != BEST,
-            speeds: servers.iter().map(|s| s.speed).collect(),
+            speeds: servers.iter().map(|s| s.speed_each()).collect(),
             none_works,
         });
         Some(profile)
@@ -171,7 +186,7 @@ mod tests {
     fn update(config: &str) -> Option<ServerList> {
         let config = STANDARD.encode(config);
         ServerList::parse_update(&format!(
-            r#"[{{"servers":[{{"countryshort":"JP","speed":"5","openvpn_configdata_base64":"{config}"}},{{}}]}}, 1]"#
+            r#"[{{"servers":[{{"countryshort":"JP","speed":"5000","numvpnsessions":"15","openvpn_configdata_base64":"{config}"}},{{}}]}}, 1]"#
         ))
     }
 
@@ -191,7 +206,7 @@ mod tests {
             let servers = profile.unrelated_servers.unwrap();
             assert!(servers.prefer_first);
             assert_eq!(servers.speeds.len(), count);
-            assert_eq!(servers.speeds[0], server.speed);
+            assert_eq!(servers.speeds[0], server.speed_each());
         }
         assert!(list.profile("JP 1.2.3.4:5").is_none());
     }
@@ -200,8 +215,12 @@ mod tests {
     fn takes_only_addresses_from_an_update() {
         let list =
             update("proto udp\r\nremote 1.2.3.4 1195\r\nup evil.sh\r\n<ca>\nx\n</ca>").unwrap();
-        assert_eq!(list.to_text(), "JP\t1.2.3.4\t1195\tudp\t5\n");
+        assert_eq!(list.to_text(), "JP\t1.2.3.4\t1195\tudp\t5000\t15\n");
         let profile = list.profile(BEST).unwrap();
+        assert_eq!(profile.unrelated_servers.as_ref().unwrap().speeds, [250]);
+        // A list that an earlier version saved has no number of people.
+        let saved = ServerList::parse("JP\t1.2.3.4\t1195\tudp\t6500\n").unwrap();
+        assert_eq!(saved.servers()[0].speed_each(), 100);
         assert!(!profile.remotes[0].tcp);
         assert!(!profile.raw_config.contains("evil"));
 

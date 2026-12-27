@@ -8,6 +8,8 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+#[cfg(not(windows))]
+use std::time::Instant;
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
@@ -119,6 +121,7 @@ fn create(
     let opened_by = address.clone();
     let mut builder = WebviewBuilder::new(label(tab), WebviewUrl::External(url))
         .initialization_script_for_all_frames(LINKS)
+        .initialization_script_for_all_frames(shield::YOUTUBE)
         .on_navigation(move |url| {
             let other_app = matches!(url.scheme(), "mailto" | "tel");
             if other_app {
@@ -154,6 +157,7 @@ fn create(
             // have been turned on or off since.
             let css = shield::cosmetic_css(&pages);
             let _ = webview.eval(crate::build_cosmetic_inject_js(&css));
+            let _ = webview.eval(shield::youtube_switch(&pages));
             let kind = match page.event() {
                 PageLoadEvent::Started => {
                     *address.lock().unwrap() = page.url().to_string();
@@ -196,6 +200,14 @@ fn create(
     #[cfg(windows)]
     let _ = crate::shortcuts::listen(app, &webview);
     let _ = shield::protect(app, &webview);
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::WebViewExt;
+        let crashed = webview.clone();
+        let _ = webview.with_webview(move |view| {
+            view.inner().connect_web_process_terminated(move |_, _| reload_crashed(&crashed));
+        });
+    }
     let _ = webview.set_focus();
     Ok(())
 }
@@ -260,6 +272,26 @@ pub fn close_popups(app: &AppHandle) {
     for (_, window) in windows.filter(|(label, _)| label.starts_with(POPUP_PREFIX)) {
         let _ = window.close();
     }
+}
+
+/// WebKit leaves a page white when its process crashes or needs too much memory. Windows says so
+/// itself, with a button to reload.
+#[cfg(not(windows))]
+pub fn reload_crashed(webview: &Webview) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let last = LAST.lock().unwrap().replace(Instant::now());
+    // Once it happens twice in a short time, only the person loads the page again.
+    if last.is_some_and(|last| last.elapsed() < Duration::from_secs(30)) {
+        return;
+    }
+    // WebKitGTK ignores a reload here, and after this it no longer has the address.
+    #[cfg(target_os = "linux")]
+    if let Ok(url) = webview.url() {
+        let webview = webview.clone();
+        tauri::async_runtime::spawn(async move { webview.navigate(url) });
+    }
+    #[cfg(target_os = "macos")]
+    let _ = webview.reload();
 }
 
 /// Ends a tab's page, with its sound.
@@ -446,7 +478,7 @@ fn eval(app: &AppHandle, js: &str) -> Result<(), String> {
 }
 
 /// The JSON of what `js` returns in the page, if that answers soon.
-async fn ask(app: &AppHandle, js: &str) -> Option<String> {
+pub async fn ask(app: &AppHandle, js: &str) -> Option<String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let tx = Mutex::new(Some(tx));
     view(app)?

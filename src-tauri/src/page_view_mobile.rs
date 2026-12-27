@@ -1,7 +1,9 @@
 //! The web page area on Android and iOS, where Tauri has no child webviews. All tabs share one page
 //! view, so a tab loads its page again when it comes back.
 
+use lean_browser_core::{downloader::PAGE_SCAN, PageVideo};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 use tauri::{AppHandle, Url};
 use tauri_plugin_browser_view::{Bounds as NativeBounds, BrowserViewExt};
 
@@ -34,11 +36,11 @@ pub async fn show(
         return set_bounds(app, bounds, true).await;
     }
     #[cfg(target_os = "ios")]
-    let start_js = crate::shield::NOTE_FAILED;
+    let start_js = [crate::shield::NOTE_FAILED, crate::shield::YOUTUBE].join("\n");
     #[cfg(target_os = "android")]
-    let start_js = "";
+    let start_js = crate::shield::YOUTUBE;
     app.browser_view()
-        .navigate(url.as_str(), inject_js, start_js, bounds.0)
+        .navigate(url.as_str(), inject_js, &start_js, bounds.0)
         .await
 }
 
@@ -65,8 +67,19 @@ pub async fn url(app: &AppHandle) -> Option<String> {
 /// The page that is open, and what failed to load in it since the last time.
 #[cfg(target_os = "ios")]
 pub async fn failed(app: &AppHandle) -> (String, Vec<(String, String)>) {
-    let json = app.browser_view().failed(crate::shield::TAKE_FAILED).await;
+    let json = ask(app, crate::shield::TAKE_FAILED).await;
     serde_json::from_str(&json.unwrap_or_default()).unwrap_or_default()
+}
+
+/// The JSON of what `js` returns in the page, if that answers soon.
+pub async fn ask(app: &AppHandle, js: &str) -> Option<String> {
+    let answer = app.browser_view().ask(js);
+    tokio::time::timeout(Duration::from_secs(3), answer).await.ok()?
+}
+
+/// The page that is open and the video in it.
+pub async fn video(app: &AppHandle) -> Option<PageVideo> {
+    serde_json::from_str(&ask(app, PAGE_SCAN).await?).ok()
 }
 
 pub async fn back(app: &AppHandle) -> Result<(), String> {

@@ -1,6 +1,6 @@
 use lean_browser_core::{
-    AdBlockStats, Bookmark, BrowserCore, BrowserStore, DetectedMedia, DownloadJob, DownloadManager,
-    HistoryEntry,
+    AdBlockStats, Article, Bookmark, BrowserCore, BrowserStore, DetectedMedia, DownloadJob, DownloadManager,
+    HistoryEntry, READER_SCAN,
 };
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -13,6 +13,7 @@ use tauri_plugin_opener::OpenerExt;
 mod page_view;
 use page_view::Bounds;
 mod ads;
+mod bookmarks;
 mod shield;
 use shield::Shield;
 #[cfg_attr(desktop, path = "downloads_desktop.rs")]
@@ -25,6 +26,7 @@ mod macos_agent;
 mod macos_proxy;
 #[cfg(desktop)]
 mod shortcuts;
+mod update;
 mod vpn;
 use vpn::Vpn;
 
@@ -93,7 +95,11 @@ async fn show_tab(
     app.state::<Vpn>().route()?;
     let inject_js = {
         let css = shield::cosmetic_css(&app);
-        if css.is_empty() { css } else { build_cosmetic_inject_js(&css) }
+        let hide = if css.is_empty() { css } else { build_cosmetic_inject_js(&css) };
+        // On computers this runs at each page load, with the setting of that moment.
+        #[cfg(mobile)]
+        let hide = hide + &shield::youtube_switch(&app);
+        hide
     };
     let before = page_view::url(&app).await;
     page_view::show(&app, tab, url, load, &inject_js, area.into()).await?;
@@ -168,6 +174,12 @@ async fn native_find(app: AppHandle, text: String, backwards: bool, again: bool)
 #[tauri::command]
 async fn focus_interface(app: AppHandle) -> Result<(), String> {
     page_view::focus_interface(&app).await
+}
+
+/// The article in the open page, for Reader Mode. `None` if the page does not answer.
+#[tauri::command]
+async fn read_page(app: AppHandle) -> Option<Article> {
+    serde_json::from_str(&page_view::ask(&app, READER_SCAN).await?).ok()
 }
 
 /// Opens a page in the system browser.
@@ -301,6 +313,8 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_browser_view::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(page_view::reload_crashed);
     builder
         .manage(AppState(Mutex::new(BrowserCore::new())))
         .manage(Shield::default())
@@ -340,6 +354,8 @@ pub fn run() {
             #[cfg(desktop)]
             focus_interface,
             open_external,
+            read_page,
+            update::check_update,
             startup_url,
             ads::get_ads,
             ads::get_partners,
@@ -369,6 +385,11 @@ pub fn run() {
             vpn::get_vpn_status,
             add_bookmark,
             remove_bookmark,
+            bookmarks::import_bookmarks,
+            #[cfg(desktop)]
+            bookmarks::import_from_browsers,
+            #[cfg(desktop)]
+            bookmarks::export_bookmarks,
             list_bookmarks,
             record_history,
             list_history,

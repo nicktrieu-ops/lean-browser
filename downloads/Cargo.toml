@@ -2,11 +2,16 @@
 name = "lean-browser-downloads"
 version = "0.1.0"
 edition = "2021"
-description = "Saves videos for LeanBrowser with yt-dlp, and gets yt-dlp and what it needs."
+description = "Saves videos for LeanBrowser, on computers with yt-dlp, which it gets with what that needs."
 
 [dependencies]
-flate2 = "1"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
 lean-browser-core = { path = "../core" }
-sha2 = "0.11"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+url = "2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+flate2 = "1"
+sha2 = "0.11"
 zip = { version = "8", default-features = false, features = ["deflate"] }

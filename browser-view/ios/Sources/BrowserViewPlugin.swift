@@ -37,8 +37,18 @@ struct UseFiltersArgs: Decodable {
   let names: [String]
 }
 
-struct FailedArgs: Decodable {
+struct AskArgs: Decodable {
   let script: String
+}
+
+struct SaveVideoArgs: Decodable {
+  let video: String
+  let audio: String?
+  let name: String
+}
+
+struct OpenVideoArgs: Decodable {
+  let place: String
 }
 
 struct LoadBannerArgs: Decodable {
@@ -57,6 +67,7 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
   private var page: WKWebView?
   private var script: String?
   private var usesProxy = false
+  private var lastCrash = Date.distantPast
   private let banner = AdBanner()
   /// The ad blocker's rules that WebKit has compiled, and which of them are in use.
   private var filters: [String: WKContentRuleList] = [:]
@@ -166,9 +177,9 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     }
   }
 
-  /// Runs the script that tells what failed to load in the page, and returns its answer as JSON.
-  @objc public func failed(_ invoke: Invoke) throws {
-    let script = try invoke.parseArgs(FailedArgs.self).script
+  /// Runs a script in the page and returns its answer as JSON.
+  @objc public func ask(_ invoke: Invoke) throws {
+    let script = try invoke.parseArgs(AskArgs.self).script
     DispatchQueue.main.async {
       guard let view = self.page else {
         invoke.resolve(["json": ""])
@@ -177,6 +188,33 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
       view.evaluateJavaScript("JSON.stringify(\(script))") { result, _ in
         invoke.resolve(["json": result as? String ?? ""])
       }
+    }
+  }
+
+  /// Puts a video in the app's folder in the Files app.
+  @objc public func saveVideo(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(SaveVideoArgs.self)
+    VideoSaver.save(video: args.video, audio: args.audio, name: args.name) { result in
+      switch result {
+      case .success(let file): invoke.resolve(["place": file.lastPathComponent])
+      case .failure(let error): invoke.reject("The video could not be saved: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  @objc public func openVideo(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(OpenVideoArgs.self)
+    DispatchQueue.main.async {
+      guard let folder = try? VideoSaver.folder(),
+        var link = URLComponents(
+          url: folder.appendingPathComponent(args.place), resolvingAgainstBaseURL: false)
+      else {
+        invoke.reject("The file is gone")
+        return
+      }
+      link.scheme = "shareddocuments"  // The Files app.
+      if let url = link.url { UIApplication.shared.open(url) }
+      invoke.resolve()
     }
   }
 
@@ -282,7 +320,7 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
         WKUserScript(source: blockWebRTC, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
     controller.addUserScript(
-      WKUserScript(source: start, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+      WKUserScript(source: start, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     if !source.isEmpty {
       controller.addUserScript(
         WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -306,6 +344,15 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     default:
       decisionHandler(.cancel)
     }
+  }
+
+  /// iOS ends a page's process when it crashes or needs too much memory, which leaves a white page.
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    // Once a page has done this twice in a short time, only the user loads it again.
+    let now = Date()
+    let again = now.timeIntervalSince(lastCrash) < 30
+    lastCrash = now
+    if !again { webView.reload() }
   }
 
   /// Links that ask for a new window open in the same view.
