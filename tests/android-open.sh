@@ -16,11 +16,7 @@ sleep 10
 # The page is a web view, which Android's UI tools often see as empty, so this goes by position:
 # the middle of the address bar is 218 x 66 density-independent pixels below the status bar.
 density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
-status_bar=$(adb shell dumpsys window | grep -m1 -oE 'type=statusBars frame=\[0,0\]\[[0-9]+,[0-9]+\]' |
-  sed -E 's/.*,([0-9]+)\]$/\1/' || true)
 x=$((218 * density / 160))
-y=$((66 * density / 160 + ${status_bar:-0}))
-echo "density $density, status bar ${status_bar:-not found}, tapping $x,$y"
 # On a slow emulator the app may take a while to listen, and until then taps are lost. The keyboard
 # shows that the address bar has it. Another window can also be in front, such as Android's "System UI
 # isn't responding", which Enter closes. The same message about this app is a failure.
@@ -40,6 +36,11 @@ for _ in $(seq 24); do
       sleep 3
       continue ;;
   esac
+  # Measured each time, because right after Android starts the status bar can still change its height.
+  status_bar=$(adb shell dumpsys window | grep -m1 -oE 'type=statusBars frame=\[0,0\]\[[0-9]+,[0-9]+\]' |
+    sed -E 's/.*,([0-9]+)\]$/\1/' || true)
+  y=$((66 * density / 160 + ${status_bar:-0}))
+  echo "density $density, status bar ${status_bar:-not found}, tapping $x,$y"
   adb shell input tap $x $y
   sleep 3
   if adb shell dumpsys input_method | grep 'mInputShown=true' >/dev/null; then
