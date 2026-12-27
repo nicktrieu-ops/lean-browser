@@ -381,6 +381,13 @@ pub fn run() {
             match event {
                 RunEvent::Resumed => vpn::wake(app),
                 RunEvent::Exit => downloads::stop_all(app),
+                // The app ends once no window is left.
+                #[cfg(desktop)]
+                RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. }
+                    if label == "main" =>
+                {
+                    page_view::close_popups(app)
+                }
                 _ => {}
             }
         });

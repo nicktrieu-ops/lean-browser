@@ -182,6 +182,10 @@ jobs:
           export SMOKE_VPN_FILE="$HOME/.local/share/dev.leanbrowser.app/vpn.json"
           xvfb-run -a -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}"
 
+      - name: Keep sign-in windows from going around the VPN
+        if: matrix.smoke && runner.os == 'Linux'
+        run: POPUP_SHOTS=. xvfb-run -a -s "-screen 0 1400x900x24" node tests/popup.mjs "$OUT/lean-browser"
+
       - name: Collect installers
         run: |
           mkdir dist
@@ -280,6 +284,7 @@ jobs:
             node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot.png; adb logcat -d > logcat.txt; exit 1; }
             ${{ inputs.test-ads && 'tests/ad-check.sh shown adb logcat -d && sleep 5 && adb exec-out screencap -p > screenshot-ad.png' || 'true' }}
             adb root && adb wait-for-device
+            tests/android-crash.sh
             adb logcat -c
             SMOKE_VPN=tests/ovpnserver.mjs SMOKE_VPN_FILE="$RUNNER_TEMP/vpn.json" SMOKE_SCREENSHOT="adb exec-out screencap -p > screenshot-vpn.png" node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot-vpn.png; adb logcat -d > logcat.txt; exit 1; }
             tests/ad-check.sh absent adb logcat -d
