@@ -275,6 +275,7 @@ fn unrelated(config: &str) -> VpnProfile {
         site: "lean.vpn:80".into(),
         prefer_first: false,
         speeds: Vec::new(),
+        avoid: None,
         none_works: "None works".into(),
     });
     profile

@@ -56,9 +56,10 @@ impl Server {
     }
 
     /// What one more person can expect of it. Not everyone loads something at the same time, and the
-    /// number of people is out of date, so an empty server does not get all of the new ones.
+    /// number of people is out of date. Counting 40 more keeps an empty server from getting too
+    /// large a share of the new ones: with 30 of the servers working, the first one gets about 11%.
     fn speed_each(&self) -> u64 {
-        self.speed / (self.sessions + 5)
+        self.speed / (self.sessions + 40)
     }
 }
 
@@ -173,6 +174,7 @@ impl ServerList {
             site: SITE.into(),
             prefer_first: name != BEST,
             speeds: servers.iter().map(|s| s.speed_each()).collect(),
+            avoid: None,
             none_works,
         });
         Some(profile)
@@ -217,10 +219,10 @@ mod tests {
             update("proto udp\r\nremote 1.2.3.4 1195\r\nup evil.sh\r\n<ca>\nx\n</ca>").unwrap();
         assert_eq!(list.to_text(), "JP\t1.2.3.4\t1195\tudp\t5000\t15\n");
         let profile = list.profile(BEST).unwrap();
-        assert_eq!(profile.unrelated_servers.as_ref().unwrap().speeds, [250]);
+        assert_eq!(profile.unrelated_servers.as_ref().unwrap().speeds, [90]);
         // A list that an earlier version saved has no number of people.
         let saved = ServerList::parse("JP\t1.2.3.4\t1195\tudp\t6500\n").unwrap();
-        assert_eq!(saved.servers()[0].speed_each(), 100);
+        assert_eq!(saved.servers()[0].speed_each(), 65);
         assert!(!profile.remotes[0].tcp);
         assert!(!profile.raw_config.contains("evil"));
 

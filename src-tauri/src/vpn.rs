@@ -5,7 +5,7 @@
 //! servers. Only turning it off makes them load directly again.
 
 use crate::{page_view, AppState};
-use lean_browser_core::{Login, ServerList, VpnProfile, VpnState, VpnStatus};
+use lean_browser_core::{Login, ServerList, VpnProfile, VpnState, VpnStatus, BEST};
 use lean_browser_tunnel::{Connected, Tunnel};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -108,7 +108,16 @@ async fn connect(app: &AppHandle, name: &str) -> Result<Connected, String> {
     let profile = || {
         let state = app.state::<AppState>();
         let profile = state.0.lock().unwrap().vpn.profile(name);
-        profile.ok_or_else(|| format!("{name} is no longer available. Choose another server."))
+        let mut profile = profile
+            .ok_or_else(|| format!("{name} is no longer available. Choose another server."))?;
+        // Asking for the best server while connected means to leave the one in use.
+        if let VpnProfile::OpenVpn(openvpn) = &mut profile {
+            if let Some(servers) = &mut openvpn.unrelated_servers {
+                let tunnel = app.state::<Vpn>().tunnel.lock().unwrap().clone();
+                servers.avoid = tunnel.filter(|_| name == BEST).map(|t| t.server());
+            }
+        }
+        Ok::<_, String>(profile)
     };
     let first = profile()?;
     let error = match Connected::to(&first).await {
