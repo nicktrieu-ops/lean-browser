@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const PORT = 8770;
+const FAR = "127.0.0.2";
 const base = `http://127.0.0.1:${PORT}`;
 const home = mkdtempSync(join(tmpdir(), "lean-tabs-"));
 mkdirSync(join(home, "Files"));
@@ -38,9 +39,20 @@ const PAGES = {
   "/first": page("First page", '<a href="/second" target="_blank" style="display:block;height:100%">open the second</a>'),
   "/second": page("Second page", "a needle in a haystack"),
   "/third": page("Third page"),
+  "/links": page("Links", `<a href="http://${FAR}:${PORT}/far" style="display:block;height:100%">far</a>`),
   "/popup": page("Popup"),
   "/article": page("Article", `<nav><a href="/first">menu</a></nav><h1>Article</h1><p>${"Plenty to read here. ".repeat(20)}</p>`),
 };
+
+// Another site, to see when the app connects to it.
+const far = { connections: 0, asked: 0 };
+const farServer = createServer((req, res) => {
+  if (req.url === "/far") far.asked += 1;
+  res.setHeader("Content-Type", "text/html");
+  res.end("<title>Far page</title>far");
+});
+farServer.keepAliveTimeout = 60000;
+farServer.on("connection", () => (far.connections += 1));
 
 const said = [];
 const server = createServer((req, res) => {
@@ -197,6 +209,19 @@ async function test() {
   await until("the page is back after Reader Mode, without loading again", () => heard("Article", "click").length);
   if (loads("Article") !== 1) finish("Reader Mode loaded the page again");
 
+  x("mousemove", 5, 5);
+  await go(`${base}/links`);
+  await until("the page with a link to another site opens", () => loads("Links"));
+  await wait(700);
+  x("mousemove", 690, 440);
+  x("mousemove", 700, 450);
+  await until("resting on a link connects to its site", () => far.connections);
+  await wait(500);
+  if (far.asked) finish("the link was opened before the click");
+  x("click", 1);
+  await until("the link opens", () => far.asked);
+  if (far.connections !== 1) finish(`the page took ${far.connections} connections`);
+
   await command("import bookmarks");
   await until("the bookmarks of Chrome are imported", () => {
     const saved = join(home, "data/dev.leanbrowser.app/browser.json");
@@ -233,4 +258,5 @@ async function test() {
   finish();
 }
 
+farServer.listen(PORT, FAR);
 server.listen(PORT, "127.0.0.1", () => test().catch((err) => finish(err.stack)));

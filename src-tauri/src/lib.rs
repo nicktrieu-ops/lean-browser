@@ -67,6 +67,12 @@ fn build_cosmetic_inject_js(css: &str) -> String {
     )
 }
 
+/// Connects to another site once the pointer rests on a link to it, or a finger is on it, so that
+/// the page can be asked for right away. It asks the site for nothing yet. Only for WebKit: Chromium
+/// keeps the connections of one site's page from the next.
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
+const PRECONNECT: &str = include_str!("preconnect.js");
+
 #[derive(serde::Deserialize)]
 struct Area {
     x: f64,

@@ -181,7 +181,9 @@ fn create(
         });
     #[cfg(not(windows))]
     {
-        builder = builder.initialization_script(shield::NOTE_FAILED);
+        builder = builder
+            .initialization_script(shield::NOTE_FAILED)
+            .initialization_script(crate::PRECONNECT);
     }
     if !inject_js.is_empty() {
         builder = builder.initialization_script(inject_js);

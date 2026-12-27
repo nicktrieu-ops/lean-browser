@@ -1,19 +1,31 @@
 //! The local SOCKS5 proxy (RFC 1928) that the web views connect to. The same port also speaks
 //! HTTP CONNECT, for the video downloader.
 
-use crate::engine::Command;
+use crate::engine::{dns_servers, Command};
 use crate::link::Network;
 use smoltcp::wire::DnsQueryType;
+use std::collections::HashMap;
+use std::future::{poll_fn, Future};
 use std::io::{self, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, RwLock};
+use std::task::Poll;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, Notify};
 use tokio::time::timeout;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long one address of a site, or one DNS server, may take before the next is tried as well.
+/// Longer than the way to a server on the other side of the world and back.
+const HEAD_START: Duration = Duration::from_millis(600);
+/// How long the addresses of a site count as new. Older ones are still used, up to `KEEP`, while
+/// new ones are looked up for the next connection.
+const FRESH: Duration = Duration::from_secs(60);
+const KEEP: Duration = Duration::from_secs(10 * 60);
+const KEEP_AT_MOST: usize = 1000;
 
 const MAX_HTTP_HEAD: usize = 16 * 1024;
 
@@ -67,16 +79,57 @@ pub async fn serve(mut listener: TcpListener, dialer: Dialer, rebind: Arc<Notify
     }
 }
 
+/// The addresses of the sites that were opened lately. Without this, each connection would first
+/// wait for the way to the DNS server and back.
+#[derive(Default)]
+struct Names {
+    /// The network that the addresses came from. Another one may lead to other copies of a site.
+    network: Option<Network>,
+    known: HashMap<String, (Instant, Vec<IpAddr>)>,
+}
+
+impl Names {
+    /// Returns the addresses, and whether it is time to look them up again.
+    fn get(&mut self, name: &str, network: &Network) -> Option<(Vec<IpAddr>, bool)> {
+        if self.network.as_ref() != Some(network) {
+            return None;
+        }
+        let (since, addrs) = self.known.get_mut(name)?;
+        let age = since.elapsed();
+        (age < KEEP).then(|| (addrs.clone(), age >= FRESH))
+    }
+
+    fn keep(&mut self, name: &str, addrs: Vec<IpAddr>, network: Network) {
+        if self.network.as_ref() != Some(&network) {
+            self.known.clear();
+            self.network = Some(network);
+        }
+        if self.known.len() >= KEEP_AT_MOST {
+            self.known.retain(|_, (since, _)| since.elapsed() < FRESH);
+        }
+        if self.known.len() >= KEEP_AT_MOST {
+            self.known.clear();
+        }
+        self.known.insert(name.into(), (Instant::now(), addrs));
+    }
+}
+
 /// Opens connections inside the tunnel.
 #[derive(Clone)]
 pub struct Dialer {
     commands: mpsc::Sender<Command>,
     network: Arc<RwLock<Network>>,
+    names: Arc<Mutex<Names>>,
 }
 
 impl Dialer {
     pub fn new(commands: mpsc::Sender<Command>, network: Arc<RwLock<Network>>) -> Self {
-        Self { commands, network }
+        let names = Arc::default();
+        Self {
+            commands,
+            network,
+            names,
+        }
     }
 
     /// Whether the server gave this client an IPv4 and an IPv6 address.
@@ -94,48 +147,113 @@ impl Dialer {
     }
 
     async fn dial(&self, host: Host, port: u16) -> Result<DuplexStream, u8> {
-        let addrs = match host {
-            Host::Addr(addr) => vec![addr],
-            Host::Name(name) => self.resolve(&name).await,
+        let name = match host {
+            Host::Addr(addr) => return self.connect(vec![addr], port).await,
+            Host::Name(name) => name.to_ascii_lowercase(),
         };
+        let network = self.network.read().unwrap().clone();
+        let known = self.names.lock().unwrap().get(&name, &network);
+        if let Some((addrs, old)) = known {
+            if old {
+                // Also keeps the other connections of the page from asking the same.
+                let mut names = self.names.lock().unwrap();
+                if let Some((since, _)) = names.known.get_mut(&name) {
+                    *since = Instant::now();
+                }
+                let (dialer, name) = (self.clone(), name.clone());
+                tokio::spawn(async move { dialer.look_up(&name).await });
+            }
+            let opened = timeout(CONNECT_TIMEOUT / 3, self.connect(addrs, port)).await;
+            if let Ok(Ok(stream)) = opened {
+                return Ok(stream);
+            }
+            // The site may have moved.
+            self.names.lock().unwrap().known.remove(&name);
+        }
+        let addrs = self.look_up(&name).await;
+        self.connect(addrs, port).await
+    }
+
+    /// Opens a connection to the first of a site's addresses that answers.
+    async fn connect(&self, addrs: Vec<IpAddr>, port: u16) -> Result<DuplexStream, u8> {
         if addrs.is_empty() {
             return Err(HOST_UNREACHABLE);
         }
         // Addresses that the server does not route are refused. Going around the tunnel for
         // them would show the site the user's own address.
-        let usable = addrs.into_iter().filter(|addr| self.usable(*addr));
-        let mut error = NOT_ALLOWED;
-        for addr in usable {
-            let (reply, stream) = oneshot::channel();
-            let command = Command::Connect(SocketAddr::new(addr, port), reply);
-            if self.commands.send(command).await.is_err() {
-                return Err(HOST_UNREACHABLE);
-            }
-            match stream.await {
-                Ok(stream) => return Ok(stream),
-                Err(_) => error = HOST_UNREACHABLE,
-            }
+        let usable: Vec<_> = addrs.into_iter().filter(|a| self.usable(*a)).collect();
+        if usable.is_empty() {
+            return Err(NOT_ALLOWED);
         }
-        Err(error)
+        let command = |i: usize, reply| Command::Connect(SocketAddr::new(usable[i], port), reply);
+        self.first(usable.len(), command)
+            .await
+            .ok_or(HOST_UNREACHABLE)
     }
 
-    async fn resolve(&self, name: &str) -> Vec<IpAddr> {
+    /// Looks up a site's addresses, and keeps them for the next connections.
+    async fn look_up(&self, name: &str) -> Vec<IpAddr> {
+        let network = self.network.read().unwrap().clone();
+        let addrs = self.resolve(name, dns_servers(&network).len()).await;
+        if !addrs.is_empty() {
+            let kept = addrs.clone();
+            self.names.lock().unwrap().keep(name, kept, network);
+        }
+        addrs
+    }
+
+    async fn resolve(&self, name: &str, servers: usize) -> Vec<IpAddr> {
         let (ipv4, ipv6) = self.versions();
         for (enabled, kind) in [(ipv4, DnsQueryType::A), (ipv6, DnsQueryType::Aaaa)] {
             if !enabled {
                 continue;
             }
-            let (reply, addrs) = oneshot::channel();
-            let command = Command::Resolve(name.to_string(), kind, reply);
-            if self.commands.send(command).await.is_err() {
-                break;
-            }
-            match addrs.await {
-                Ok(addrs) if !addrs.is_empty() => return addrs,
+            let command = |server, reply| Command::Resolve(name.to_string(), kind, server, reply);
+            match self.first(servers, command).await {
+                Some(addrs) if !addrs.is_empty() => return addrs,
                 _ => {}
             }
         }
         Vec::new()
+    }
+
+    /// Gives the engine up to `count` commands, each one once those before it have failed or had
+    /// their head start. Returns the first answer. The engine drops the rest.
+    async fn first<T>(
+        &self,
+        count: usize,
+        command: impl Fn(usize, oneshot::Sender<T>) -> Command,
+    ) -> Option<T> {
+        let mut waiting: Vec<oneshot::Receiver<T>> = Vec::new();
+        for i in 0..count {
+            let (reply, answer) = oneshot::channel();
+            self.commands.send(command(i, reply)).await.ok()?;
+            waiting.push(answer);
+            let answer = poll_fn(|cx| {
+                let mut found = None;
+                waiting.retain_mut(|answer| match Pin::new(answer).poll(cx) {
+                    _ if found.is_some() => true,
+                    Poll::Pending => true,
+                    Poll::Ready(answer) => {
+                        found = answer.ok();
+                        false
+                    }
+                });
+                if found.is_none() && !waiting.is_empty() {
+                    return Poll::Pending;
+                }
+                Poll::Ready(found)
+            });
+            let answer = if i + 1 < count {
+                timeout(HEAD_START, answer).await.ok().flatten()
+            } else {
+                answer.await
+            };
+            if answer.is_some() {
+                return answer;
+            }
+        }
+        None
     }
 }
 

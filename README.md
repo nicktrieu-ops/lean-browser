@@ -50,6 +50,8 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
   share one, and a tab loads its page again when you come back to it.
 - Links for a new tab open one, as does a click with ⌘ or Ctrl or the middle button. Pages can only open windows after a
   click. Sign-in windows on macOS and Windows open as a separate window, but as a tab while the VPN is on.
+- Except on Windows and Android, resting the pointer on a link to another site, or touching it, already connects to that
+  site, so the page opens sooner. It asks the site for nothing until you click.
 - The address bar suggests your bookmarks and past pages. What you type goes to Google only when you search.
 - Files from pages go to your Downloads folder.
 - The open tabs come back after the app closes or crashes. Each one loads once you choose it.
@@ -81,6 +83,8 @@ other files, such as `ca.crt`, choose them together with it.
 - **Changing servers.** Press "Try another server", or choose one, while the VPN is on. The button leads back to the server you had only if no other one works. The old one stays in use until the new one works.
 - **Updates.** The app gets the current list from GitHub by itself once a week, through the VPN if that is on. It only
   takes addresses from it, no other settings. `node tests/update-servers.mjs` refreshes the list that ships with the app.
+- **Speed on far servers.** Addresses of sites are kept for up to 10 minutes, so that only the first connection waits for
+  a lookup, and a slow DNS server or site address does not hold up the others.
 - It covers the pages and video downloads in LeanBrowser, not other apps. "Open in system browser" goes outside it.
 - Name lookups go through the tunnel too, to the DNS server from the file or the VPN server, or 1.1.1.1 if there
   is none.
