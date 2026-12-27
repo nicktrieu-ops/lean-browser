@@ -128,7 +128,8 @@ jobs:
         if: matrix.smoke && runner.os != 'Linux'
         env:
           DOWNLOAD_TEST: 1
-        run: cargo test --locked -p lean-browser-downloads
+        # The way phones save videos needs ffmpeg for its test, and "Core tests" runs it.
+        run: cargo test --locked -p lean-browser-downloads --test save
 
       - name: Update the VPN server list
         if: matrix.smoke
