@@ -45,7 +45,7 @@ jobs:
       - name: Save videos with the download tools
         env:
           DOWNLOAD_TEST: 1
-        run: cargo test --locked -p lean-browser-downloads
+        run: cargo test --locked -p lean-browser-downloads --test save
       - name: Open a web page through the VPN
         run: |
           brew install openvpn
