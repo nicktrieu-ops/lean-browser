@@ -22,6 +22,7 @@ pub struct HistoryEntry {
 pub struct BrowserSettings {
     pub home_url: String,
     pub adblock_enabled: bool,
+    pub block_cookies: bool,
     pub download_dir: String,
     pub theme: String,
 }
@@ -31,6 +32,7 @@ impl Default for BrowserSettings {
         Self {
             home_url: "about:blank".to_string(),
             adblock_enabled: true,
+            block_cookies: true,
             download_dir: "Downloads".to_string(),
             theme: "dark".to_string(),
         }
@@ -133,11 +135,13 @@ impl BrowserStore {
         if trimmed.is_empty() {
             return self.settings.home_url.clone();
         }
-        if trimmed.starts_with("http://")
-            || trimmed.starts_with("https://")
-            || trimmed.starts_with("about:")
-        {
-            return trimmed.to_string();
+        for scheme in ["http://", "https://", "about:"] {
+            // Pasted addresses may have it in capitals, and the rest of the app expects it in lower case.
+            if let Some((start, rest)) = trimmed.split_at_checked(scheme.len()) {
+                if start.eq_ignore_ascii_case(scheme) {
+                    return format!("{scheme}{rest}");
+                }
+            }
         }
         match host_of(trimmed) {
             // Servers on this computer or the home network rarely have https.
@@ -228,6 +232,7 @@ mod tests {
             ("example.com:8443", "https://example.com:8443"),
             ("localhost:3000/a", "http://localhost:3000/a"),
             ("192.168.1.1", "http://192.168.1.1"),
+            ("HTTPS://Example.com/A", "https://Example.com/A"),
         ] {
             assert_eq!(store.resolve_input(input), address);
         }
@@ -269,6 +274,9 @@ mod tests {
         assert_eq!(loaded.bookmarks.len(), 1);
         assert_eq!(loaded.history.len(), 1);
         assert!(loaded.settings.adblock_enabled);
+        // A file from before there was a setting for cookie popups.
+        let old: BrowserStore = serde_json::from_str(r#"{"settings":{"adblock_enabled":false}}"#).unwrap();
+        assert!(old.settings.block_cookies && !old.settings.adblock_enabled);
     }
 
     #[test]

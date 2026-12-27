@@ -18,6 +18,7 @@ const RULES = {
 const WAIT = process.env.SHIELD_LISTS ? 30000 : 4000;
 const PAGE = `<!DOCTYPE html><title>Shield test</title><body>
 <p class="sponsored">Sponsored</p>
+<p class="ad-banner">Hidden by the app's own styles</p>
 <script>
   const ads = "http://localhost:${PORT}";
   const add = (tag, src) => document.body.append(Object.assign(document.createElement(tag), { src }));
@@ -28,7 +29,10 @@ const PAGE = `<!DOCTYPE html><title>Shield test</title><body>
     add("img", "/photo.png");
     fetch("/track-visit?x=1").catch(() => {});
   }, ${WAIT});
-  setTimeout(() => fetch("/done?hidden=" + !document.querySelector(".sponsored").offsetHeight), ${WAIT} + 2000);
+  setTimeout(() => fetch("/done?" + new URLSearchParams({
+    hidden: !document.querySelector(".sponsored").offsetHeight,
+    styled: !document.querySelector(".ad-banner").offsetHeight,
+  })), ${WAIT} + 2000);
 </script>`;
 
 let heard = () => {};
@@ -38,7 +42,10 @@ const server = createServer((req, res) => {
   asked.push(pathname);
   res.setHeader("Content-Type", pathname === "/" ? "text/html" : pathname.endsWith(".js") ? "text/javascript" : "text/plain");
   res.end(pathname === "/" ? PAGE : "");
-  if (pathname === "/done") heard(searchParams.get("hidden") === "true");
+  if (pathname === "/done") heard({
+    hidden: searchParams.get("hidden") === "true",
+    styled: searchParams.get("styled") === "true",
+  });
 });
 
 async function visit(enabled) {
@@ -57,13 +64,13 @@ async function visit(enabled) {
     stdio: "inherit",
     env: { ...process.env, HOME: home, XDG_DATA_HOME: join(home, "data"), GDK_BACKEND: "x11" },
   });
-  const hidden = await Promise.race([
+  const { hidden, styled } = await Promise.race([
     new Promise((done) => (heard = done)),
     new Promise((_, fail) => setTimeout(() => fail(new Error("the page never reported back")), 60000)),
   ]);
   if (process.env.SHIELD_HOLD) await new Promise((done) => setTimeout(done, Number(process.env.SHIELD_HOLD)));
   app.kill();
-  return { hidden, asked };
+  return { hidden, styled, asked };
 }
 
 const ADS = ["/ads.js", "/banner/7/ad.png", "/track-visit"];
@@ -71,11 +78,12 @@ const REST = ["/lib/allowed.js", "/photo.png"];
 server.listen(PORT, "0.0.0.0", async () => {
   try {
     for (const enabled of [true, false]) {
-      const { hidden, asked } = await visit(enabled);
+      const { hidden, styled, asked } = await visit(enabled);
       const problems = [
         ...ADS.filter((path) => asked.includes(path) === enabled).map((path) => `${path} ${enabled ? "loaded" : "did not load"}`),
         ...REST.filter((path) => !asked.includes(path)).map((path) => `${path} did not load`),
         ...(hidden === enabled ? [] : [`the sponsored text is ${hidden ? "hidden" : "visible"}`]),
+        ...(styled === enabled ? [] : [`the banner is ${styled ? "hidden" : "visible"}`]),
       ];
       if (problems.length) throw new Error(`with the blocker ${enabled ? "on" : "off"}, ${problems.join(", ")}`);
       console.log(`ok: with the blocker ${enabled ? "on" : "off"}`);

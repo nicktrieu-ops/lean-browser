@@ -142,7 +142,11 @@ fn create(
             NewWindowResponse::Deny
         })
         .on_document_title_changed(move |_, title| tell(&titles, tab, "title", title))
-        .on_page_load(move |_, page| {
+        .on_page_load(move |webview, page| {
+            // The initialization script stays as it was when the tab opened, and the ad blocker may
+            // have been turned on or off since.
+            let css = shield::cosmetic_css(&pages);
+            let _ = webview.eval(crate::build_cosmetic_inject_js(&css));
             let kind = match page.event() {
                 PageLoadEvent::Started => {
                     *address.lock().unwrap() = page.url().to_string();
@@ -283,19 +287,30 @@ fn through_proxy(
 /// Makes the next page load through the VPN's proxy, or directly for `None`. The pages that are open
 /// close, because they still have connections of the other kind.
 pub async fn set_proxy(app: &AppHandle, _port: Option<u16>) -> Result<(), String> {
+    // Before the pages close, because it fails on a macOS that is too old, and then they stay open.
+    #[cfg(target_os = "macos")]
+    if _port.is_some() {
+        set_macos_proxy(app, _port).await?;
+    }
     for webview in tabs(app) {
         webview.close().map_err(|e| e.to_string())?;
     }
+    // After they have closed, so that none of them goes around the VPN.
     #[cfg(target_os = "macos")]
-    {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        app.run_on_main_thread(move || {
-            let _ = tx.send(crate::macos_proxy::set(_port));
-        })
-        .map_err(|e| e.to_string())?;
-        rx.await.map_err(|e| e.to_string())??;
+    if _port.is_none() {
+        set_macos_proxy(app, None).await?;
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+async fn set_macos_proxy(app: &AppHandle, port: Option<u16>) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(crate::macos_proxy::set(port));
+    })
+    .map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())?
 }
 
 pub async fn set_bounds(app: &AppHandle, bounds: Bounds, visible: bool) -> Result<(), String> {

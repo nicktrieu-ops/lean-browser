@@ -159,6 +159,16 @@ pub fn attempts_for_page(page: &PageVideo) -> Result<Vec<Attempt>, String> {
     Ok(attempts)
 }
 
+/// Whether an address in lower case is on a site, such as "x.com/", or on a part of it. "netflix.com/"
+/// only ends the same.
+fn is_on_site(url: &str, site: &str) -> bool {
+    let address = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let (host, path) = address.split_once('/').unwrap_or((address, ""));
+    let (site_host, site_path) = site.split_once('/').unwrap_or((site, ""));
+    let same_host = host.strip_suffix(site_host).is_some_and(|sub| sub.is_empty() || sub.ends_with('.'));
+    same_host && path.starts_with(site_path)
+}
+
 /// The home page, a channel or search results: yt-dlp would pick some video from the list.
 fn is_youtube_list(url: &str) -> bool {
     let Some((_, rest)) = url.split_once("://") else { return false };
@@ -239,7 +249,7 @@ impl DownloadManager {
             });
         }
 
-        if VIDEO_SITE_HINTS.iter().any(|hint| lower.contains(hint)) {
+        if VIDEO_SITE_HINTS.iter().any(|hint| is_on_site(&lower, hint)) {
             return Some(DetectedMedia {
                 url: url.to_string(),
                 kind: MediaKind::PageVideo,
@@ -386,7 +396,15 @@ mod tests {
         let yt = DownloadManager::detect_media("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap();
         assert_eq!(yt.kind, MediaKind::PageVideo);
 
-        assert!(DownloadManager::detect_media("https://example.com/article").is_none());
+        assert!(DownloadManager::detect_media("https://x.com/a/status/1").is_some());
+        for other in [
+            "https://example.com/article",
+            "https://www.netflix.com/browse",
+            "https://www.dropbox.com/home",
+            "https://example.com/?next=https://vimeo.com/1",
+        ] {
+            assert!(DownloadManager::detect_media(other).is_none(), "{other}");
+        }
     }
 
     fn job(quality: DownloadQuality) -> DownloadJob {

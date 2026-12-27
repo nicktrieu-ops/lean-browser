@@ -102,6 +102,9 @@ fn save(app: &AppHandle, running: &Running, job: &DownloadJob, attempts: &[Attem
         Ok(port.map(|port| format!("http://127.0.0.1:{port}")))
     };
     running.save(&tools, job, attempts, &proxy, &mut |update| {
+        if running.is_stopped() {
+            return;
+        }
         change(app, job.id, |job| {
             job.status = DownloadStatus::Downloading;
             match update {
@@ -125,6 +128,12 @@ pub fn cancel_download(app: AppHandle, id: u64) {
     let running = app.state::<Downloads>().running.lock().unwrap().get(&id).cloned();
     if let Some(running) = running {
         running.stop();
+        // Getting the download tools goes on for a while, which is no reason to keep the person waiting.
+        change(&app, id, |job| {
+            if job.status.is_active() {
+                job.status = DownloadStatus::Cancelled;
+            }
+        });
     }
 }
 

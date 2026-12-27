@@ -37,20 +37,25 @@ fn now_unix() -> u64 {
         .unwrap_or(0)
 }
 
+/// Hides what is left of the ads, or shows it again when `css` is empty.
 fn build_cosmetic_inject_js(css: &str) -> String {
     let escaped = serde_json::to_string(css).unwrap_or_else(|_| "\"\"".to_string());
     format!(
         r#"(function() {{
   const css = {escaped};
   function apply() {{
-    if (!css) return;
     let el = document.getElementById('__leanbrowser_shield_css');
-    if (!el && document.head) {{
+    if (!css) {{
+      el?.remove();
+      return;
+    }}
+    if (!el) {{
+      if (!document.head) return;
       el = document.createElement('style');
       el.id = '__leanbrowser_shield_css';
-      el.textContent = css;
       document.head.appendChild(el);
     }}
+    el.textContent = css;
   }}
   apply();
   if (document.readyState === 'loading') {{
@@ -201,8 +206,11 @@ fn toggle_adblock(app: AppHandle, state: State<AppState>, enabled: bool) {
 }
 
 #[tauri::command]
-fn toggle_cookie_blocker(app: AppHandle, enabled: bool) {
+fn toggle_cookie_blocker(app: AppHandle, state: State<AppState>, enabled: bool) {
     shield::change(&app, |blocker| blocker.block_cookies = enabled);
+    let mut core = state.0.lock().unwrap();
+    core.store.settings.block_cookies = enabled;
+    save_store(&app, &core);
 }
 
 #[tauri::command]
@@ -300,9 +308,12 @@ pub fn run() {
         .manage(Downloads::default())
         .setup(|app| {
             let store = BrowserStore::load_from_path(&store_file(app.handle()));
-            let blocking = store.settings.adblock_enabled;
+            let (blocking, cookies) = (store.settings.adblock_enabled, store.settings.block_cookies);
             app.state::<AppState>().0.lock().unwrap().store = store;
-            shield::change(app.handle(), |blocker| blocker.enabled = blocking);
+            shield::change(app.handle(), |blocker| {
+                blocker.enabled = blocking;
+                blocker.block_cookies = cookies;
+            });
             #[cfg(desktop)]
             shortcuts::install(app.handle())?;
             vpn::restore(app.handle());
