@@ -32,7 +32,9 @@ pub async fn show(
     inject_js: &str,
     bounds: Bounds,
 ) -> Result<(), String> {
-    if CURRENT.swap(tab, Ordering::SeqCst) == tab && !load {
+    // The page can be gone although the tab is the same: Android closes it with the app's window when,
+    // for example, the font size changes.
+    if CURRENT.swap(tab, Ordering::SeqCst) == tab && !load && self::url(app).await.is_some() {
         return set_bounds(app, bounds, true).await;
     }
     #[cfg(target_os = "ios")]

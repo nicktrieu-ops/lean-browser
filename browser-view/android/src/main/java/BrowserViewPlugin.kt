@@ -97,14 +97,16 @@ for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTranspor
 }"""
 
 @TauriPlugin
-class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
+class BrowserViewPlugin(first: Activity) : Plugin(first) {
+    /** The app's window. Android replaces it when, for example, the font size changes. */
+    private var activity = first
     private val content: FrameLayout
         get() = activity.findViewById(android.R.id.content)
 
     private var page: WebView? = null
     private var script = ""
     private var usesProxy = false
-    private val banner = AdBanner(activity)
+    private var banner = AdBanner(activity)
 
     private val fullscreenClient = FullscreenClient()
 
@@ -292,10 +294,21 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     override fun onResume(activity: AppCompatActivity) {
+        if (activity !== this.activity) {
+            Log.i("LeanBrowser", "The app has a new window")
+            leaveWindow()
+            this.activity = activity
+            banner = AdBanner(activity)
+            keepClearOfSystemBars()
+        }
         page?.onResume()
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
+        if (activity === this.activity) leaveWindow()
+    }
+
+    private fun leaveWindow() {
         banner.remove()
         closePage()
     }
