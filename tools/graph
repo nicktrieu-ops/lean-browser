@@ -1,0 +1,14 @@
+#!/bin/sh
+# Answers questions about the code from a Graphify graph, so that an assistant
+# doesn't have to read whole files. Example: tools/graph outline ui/app.js
+# Needs uv. The graph is built on this machine, without an AI model.
+set -e
+cd "$(dirname "$0")/.."
+# Pinned, because the tool runs on the developer's machine.
+graphify() { uvx --quiet --from graphifyy==0.9.134 graphify "$@"; }
+
+command -v uvx >/dev/null || { echo "tools/graph needs uv: https://docs.astral.sh/uv/" >&2; exit 1; }
+mkdir -p graphify-out
+# --force also drops code that was deleted since the last time.
+graphify update . --force >graphify-out/update.log 2>&1 || { cat graphify-out/update.log >&2; exit 1; }
+graphify "$@"
