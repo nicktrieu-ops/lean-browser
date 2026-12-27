@@ -12,9 +12,12 @@ use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBui
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
 };
+#[cfg(not(target_os = "macos"))]
+use tauri::{webview::NewWindowFeatures, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 const TAB_PREFIX: &str = "tab-";
+const POPUP_PREFIX: &str = "popup-";
 
 pub struct Bounds {
     position: LogicalPosition<f64>,
@@ -134,6 +137,10 @@ fn create(
             // An empty one is filled in by the page that opened it.
             let empty = matches!(url.scheme(), "about" | "blob");
             if !through_vpn && (empty || (web && features.size().is_some())) {
+                #[cfg(not(target_os = "macos"))]
+                return open_popup(&links, tab, features).unwrap_or(NewWindowResponse::Deny);
+                // Here the windows of a page close with it.
+                #[cfg(target_os = "macos")]
                 return NewWindowResponse::Allow;
             }
             if web {
@@ -191,6 +198,68 @@ fn create(
     let _ = shield::protect(app, &webview);
     let _ = webview.set_focus();
     Ok(())
+}
+
+/// Opens a window for a page that asks for one. The ones that the system makes by itself outlive
+/// their tab and can't be found again, and would go on loading things around the VPN.
+#[cfg(not(target_os = "macos"))]
+fn open_popup(
+    app: &AppHandle,
+    tab: u32,
+    features: NewWindowFeatures,
+) -> tauri::Result<NewWindowResponse<tauri::Wry>> {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let label = format!("{POPUP_PREFIX}{}", NEXT.fetch_add(1, Ordering::SeqCst));
+    let blank = Url::parse("about:blank").expect("a valid address");
+    let links = app.clone();
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
+        .window_features(features)
+        .title("LeanBrowser")
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(&title);
+        })
+        .on_new_window(move |url, _| {
+            if matches!(url.scheme(), "http" | "https") {
+                tell(&links, tab, "open", url);
+            }
+            NewWindowResponse::Deny
+        })
+        .build()?;
+
+    // `window.close()` in the page ends only the page, and would leave an empty window.
+    let popup = window.clone();
+    window.with_webview(move |view| {
+        #[cfg(windows)]
+        unsafe {
+            use webview2_com::WindowCloseRequestedEventHandler;
+            let handler = WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                let _ = popup.close();
+                Ok(())
+            }));
+            let mut token = 0;
+            let _ = view
+                .controller()
+                .CoreWebView2()
+                .and_then(|page| page.add_WindowCloseRequested(&handler, &mut token));
+        }
+        #[cfg(not(windows))]
+        {
+            use webkit2gtk::glib::object::ObjectExt;
+            view.inner().connect_local("destroy", false, move |_| {
+                let _ = popup.close();
+                None
+            });
+        }
+    })?;
+    Ok(NewWindowResponse::Create { window })
+}
+
+/// Closes the windows that pages opened.
+pub fn close_popups(app: &AppHandle) {
+    let windows = app.webview_windows().into_iter();
+    for (_, window) in windows.filter(|(label, _)| label.starts_with(POPUP_PREFIX)) {
+        let _ = window.close();
+    }
 }
 
 /// Ends a tab's page, with its sound.
@@ -292,6 +361,7 @@ pub async fn set_proxy(app: &AppHandle, _port: Option<u16>) -> Result<(), String
     if _port.is_some() {
         set_macos_proxy(app, _port).await?;
     }
+    close_popups(app);
     for webview in tabs(app) {
         webview.close().map_err(|e| e.to_string())?;
     }

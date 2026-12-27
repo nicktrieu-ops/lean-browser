@@ -1,14 +1,17 @@
 package dev.leanbrowser.browserview
 
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -337,6 +340,10 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
             updateBackCallback()
+
+        @TargetApi(Build.VERSION_CODES.O)
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) =
+            Restart.after(view, detail)
 
         private fun inject(view: WebView) {
             if (script.isNotEmpty()) view.evaluateJavascript(script, null)
