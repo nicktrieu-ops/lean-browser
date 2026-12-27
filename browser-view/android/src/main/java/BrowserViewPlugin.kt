@@ -1,6 +1,7 @@
 package dev.leanbrowser.browserview
 
 import android.annotation.SuppressLint
+import android.annotation.TargetApi
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -19,14 +20,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
-import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
-import androidx.lifecycle.Lifecycle
-import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewCompat
@@ -76,14 +74,6 @@ for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTranspor
   if (name in window) Object.defineProperty(window, name, { value: undefined });
 }"""
 
-/** Holds the cookies of the pages, apart from the interface, so that each has its own process. */
-private const val PAGES_PROFILE = "pages"
-
-private const val STOPPED = """<!DOCTYPE html><meta name="viewport" content="width=device-width">
-<title>Page stopped</title>
-<body style="margin:0;height:100vh;display:grid;place-content:center;text-align:center;background:#18181b;color:#e4e4e7;font:16px sans-serif">
-<p>This page stopped working.<p>Reload it to try again."""
-
 @TauriPlugin
 class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     private val content: FrameLayout
@@ -92,9 +82,6 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     private var page: WebView? = null
     private var script = ""
     private var usesProxy = false
-
-    /** The address of a page that Android ended, until it opens again. */
-    private var stopped: String? = null
     private val banner = AdBanner(activity)
 
     private val fullscreenClient = FullscreenClient()
@@ -137,7 +124,6 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(NavigateArgs::class.java)
         activity.runOnUiThread {
             script = args.script
-            stopped = null
             val view = page ?: createPage().also { page = it }
             place(view, args.x, args.y, args.width, args.height)
             setVisible(true)
@@ -227,7 +213,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun url(invoke: Invoke) {
-        activity.runOnUiThread { invoke.resolve(JSObject().apply { put("url", page?.url ?: stopped) }) }
+        activity.runOnUiThread { invoke.resolve(JSObject().apply { put("url", page?.url) }) }
     }
 
     @Command
@@ -237,7 +223,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     fun forward(invoke: Invoke) = onPage(invoke) { it.goForward() }
 
     @Command
-    fun reload(invoke: Invoke) = onPage(invoke) { if (!openStopped()) it.reload() }
+    fun reload(invoke: Invoke) = onPage(invoke) { it.reload() }
 
     override fun onPause(activity: AppCompatActivity) {
         page?.onPause()
@@ -245,8 +231,6 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun onResume(activity: AppCompatActivity) {
         page?.onResume()
-        // A page that ended after a crash says so, and this one is still empty.
-        if (page?.url == null) openStopped()
     }
 
     override fun onDestroy(activity: AppCompatActivity) {
@@ -261,15 +245,7 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
             it.destroy()
         }
         page = null
-        stopped = null
         backCallback.remove()
-    }
-
-    private fun openStopped(): Boolean {
-        val url = stopped ?: return false
-        stopped = null
-        page?.loadUrl(url)
-        return true
     }
 
     private fun onPage(invoke: Invoke, action: (WebView) -> Unit) {
@@ -302,11 +278,6 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createPage(): WebView {
         val view = WebView(activity)
-        // A profile has a process of its own. In the interface's, a crash would end the whole app.
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            ProfileStore.getInstance().getOrCreateProfile(PAGES_PROFILE)
-            WebViewCompat.setProfile(view, PAGES_PROFILE)
-        }
         view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -370,27 +341,9 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
             updateBackCallback()
 
-        /** The page's process crashed, or Android ended it for its memory. The view can't be used again. */
-        @RequiresApi(Build.VERSION_CODES.O)
-        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-            Log.w("LeanBrowser", "The page's process ended, crashed: ${detail.didCrash()}")
-            if (view !== page) return true
-            val url = address
-            val bounds = view.layoutParams
-            val visibility = view.visibility
-            closePage()
-            page = createPage().also {
-                it.layoutParams = bounds
-                it.visibility = visibility
-            }
-            stopped = url
-            val inFront = (activity as? AppCompatActivity)
-                ?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) == true
-            // Opening a page that crashes could go on forever, so that is up to the user.
-            if (detail.didCrash()) page?.loadDataWithBaseURL(url, STOPPED, "text/html", "utf-8", url)
-            else if (inFront) openStopped()
-            return true
-        }
+        @TargetApi(Build.VERSION_CODES.O)
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) =
+            Restart.after(view, detail)
 
         private fun inject(view: WebView) {
             if (script.isNotEmpty()) view.evaluateJavascript(script, null)

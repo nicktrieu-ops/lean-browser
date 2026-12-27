@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Ends the process of the page that is open in LeanBrowser on the connected Android device, and checks
-# that the app stays open. Needs `adb root`.
+# Ends the process of the pages in LeanBrowser on the connected Android device, as a crash does, and
+# checks that the app opens again. Needs `adb root`, and the app in front.
 set -euo pipefail
 app=dev.leanbrowser.app
+sleep 20 # The app does not start again for a crash in its first 30 seconds.
 before=$(adb shell pidof $app)
-# The interface has a process like this too, which started before the page's.
-pages=$(adb shell ps -A -o PID,NAME | grep sandboxed_process | sort -n || true)
-echo "app $before, web processes:"
-echo "$pages"
-[ "$(wc -l <<<"$pages")" -ge 2 ] || { echo "FAIL: the page has no process of its own"; exit 1; }
-adb shell kill -9 "$(tail -1 <<<"$pages" | awk '{print $1}')"
-sleep 5
-adb logcat -d | grep -E "LeanBrowser|AndroidRuntime|FATAL" | tail -20 || true
+adb logcat -c
+# Other apps' pages have processes with this name too, and can do without them.
+adb shell 'kill -9 $(pgrep -f "[w]ebview:sandboxed_process")'
+sleep 15
+adb logcat -d | grep -E "LeanBrowser|AndroidRuntime|FATAL|ActivityManager.*$app" | tail -30 || true
 after=$(adb shell pidof $app || true)
-[ "$after" = "$before" ] || { echo "FAIL: the app ended: $before, now ${after:-none}"; exit 1; }
-adb logcat -d | grep "The page's process ended" >/dev/null || { echo "FAIL: the page's process did not end"; exit 1; }
-echo "PASS: the app outlives its page"
+front=$(adb shell dumpsys window | grep -m1 -oE 'mCurrentFocus=.*' || true)
+echo "Process $before, now ${after:-none}. In front: $front"
+if [ -z "$after" ] || [ "$after" = "$before" ] || [[ "$front" != *"$app/"* ]]; then
+  echo "FAIL: the app did not open again"
+  exit 1
+fi
+echo "PASS: the app opened again"
