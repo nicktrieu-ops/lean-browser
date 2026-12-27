@@ -586,6 +586,8 @@
             setLoading(tab, false);
             tab.load = true;
             showViewError(String(err));
+            // The page before this one would cover the message.
+            syncNativeOverlay();
             setStatus(`Navigation error: ${err}`);
           });
         }
@@ -641,7 +643,8 @@
       placing = false;
       const tab = currentTab();
       const visible =
-        !!tab && tab.url !== "about:blank" && !readerMode && !hasOverlayOpen() && !loadPending && !tab.silent;
+        !!tab && tab.url !== "about:blank" && !readerMode && !hasOverlayOpen() && !loadPending && !tab.silent &&
+        els.viewError.classList.contains("hidden");
       return call("sync_native_webview_bounds", { area: getViewportRect(), visible });
     }).catch(() => {});
   }
@@ -668,6 +671,7 @@
     const stats = await call("get_adblock_stats");
     if (!stats) return;
     els.adblockToggle.checked = stats.enabled;
+    $("cookie-toggle").checked = stats.block_cookies;
     els.shieldBtn.classList.toggle("paused", !stats.enabled);
     els.blockedCount.textContent = stats.total_blocked;
     els.panelBlockedCount.textContent = stats.total_blocked;
@@ -681,6 +685,8 @@
   async function renderBookmarks() {
     const list = bookmarks = (await call("list_bookmarks")) || [];
     if (currentTab()) showAddressState(currentTab());
+    // Not with `:has(:empty)` in the styles: WebKit does not notice when the first bookmark comes.
+    els.bookmarksBar.classList.toggle("empty", !list.length);
     els.bmItems.innerHTML = "";
     els.bookmarksPanelList.innerHTML = "";
     if (!list.length) {
@@ -1193,7 +1199,8 @@
     if (q) {
       const go = document.createElement("button");
       go.className = "palette-item";
-      go.innerHTML = `<span>Go to / Search "${query}"</span><small>Enter</small>`;
+      go.innerHTML = `<span></span><small>Enter</small>`;
+      go.querySelector("span").textContent = `Go to / Search "${query}"`;
       go.addEventListener("click", () => {
         closePalette();
         navigate(query);
@@ -1322,6 +1329,25 @@
     } else {
       call("native_reload").catch(() => {});
     }
+  }
+
+  /** Loads the page again after a change to the ad blocker. */
+  function reloadForShield() {
+    const tab = currentTab();
+    // Phones hand the ad blocker's styles over only when they open an address.
+    if (isPhone && tab) {
+      tab.load = true;
+      syncViewport();
+    } else {
+      reload();
+    }
+  }
+
+  function showBookmarksBar(show) {
+    els.bookmarksBar.classList.toggle("hidden", !show);
+    els.settingsBmToggle.checked = show;
+    localStorage.setItem("bookmarks-bar", show ? "on" : "off");
+    syncNativeOverlay();
   }
 
   async function toggleBookmark() {
@@ -1521,22 +1547,15 @@
 
   els.bookmarkBtn.addEventListener("click", toggleBookmark);
 
-  els.bmBarToggle.addEventListener("click", () => {
-    els.bookmarksBar.classList.add("hidden");
-    els.settingsBmToggle.checked = false;
-    syncNativeOverlay();
-  });
-  els.settingsBmToggle.addEventListener("change", (e) => {
-    els.bookmarksBar.classList.toggle("hidden", !e.target.checked);
-    syncNativeOverlay();
-  });
+  els.bmBarToggle.addEventListener("click", () => showBookmarksBar(false));
+  els.settingsBmToggle.addEventListener("change", (e) => showBookmarksBar(e.target.checked));
   els.settingsThemeToggle.addEventListener("change", (e) => {
     chooseTheme(e.target.checked ? "light" : "dark");
   });
   $("cookie-toggle")?.addEventListener("change", async (e) => {
     await call("toggle_cookie_blocker", { enabled: e.target.checked });
     await refreshAdBlockUI();
-    reload();
+    reloadForShield();
     setStatus(e.target.checked ? "Cookie popup blocking enabled" : "Cookie popup blocking paused");
   });
 
@@ -1578,7 +1597,7 @@
   els.adblockToggle.addEventListener("change", async (e) => {
     await call("toggle_adblock", { enabled: e.target.checked });
     await refreshAdBlockUI();
-    reload();
+    reloadForShield();
     setStatus(e.target.checked ? "Shields enabled" : "Shields paused");
   });
 
@@ -1677,6 +1696,7 @@
 
   // Boot
   setTheme(localStorage.getItem("theme") || "dark");
+  if (localStorage.getItem("bookmarks-bar") === "off") showBookmarksBar(false);
   restoreTabs();
   if (!isPhone && currentTab().url === "about:blank") els.urlInput.focus();
   refreshAdBlockUI();

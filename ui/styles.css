@@ -465,7 +465,6 @@ svg {
 .find-bar input:focus { border-color: var(--accent); }
 
 /* Slim Bookmarks Bar */
-.bookmarks-bar:has(.bm-items:empty) { display: none; }
 .bookmarks-bar {
   display: flex;
   align-items: center;
@@ -476,6 +475,7 @@ svg {
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
+.bookmarks-bar.empty { display: none; }
 .bm-items { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .bm-items::-webkit-scrollbar { display: none; }
 .bm-item {
