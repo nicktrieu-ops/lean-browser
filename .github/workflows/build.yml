@@ -285,6 +285,7 @@ jobs:
             adb install dist/*.apk
             node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot.png; adb logcat -d > logcat.txt; exit 1; }
             ${{ inputs.test-ads && 'tests/ad-check.sh shown adb logcat -d && sleep 5 && adb exec-out screencap -p > screenshot-ad.png' || 'true' }}
+            SMOKE_NEW_WINDOW=1 node tests/smoke.mjs tests/android-open.sh "{url}" || { adb exec-out screencap -p > screenshot.png; adb logcat -d > logcat.txt; exit 1; }
             adb root && adb wait-for-device
             tests/android-crash.sh
             adb logcat -c
