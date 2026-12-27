@@ -54,7 +54,7 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
 `node tests/tabs.mjs <app>` checks these in the Linux app with real clicks and keys.
 
 ## VPN
-The VPN uses OpenVPN. Open the VPN panel and press Connect: "Best available server" takes the first free server that
+The VPN uses OpenVPN. Open the VPN panel and press Connect: "Best available server" takes a free server that
 works, or choose a country and server yourself. To use your own provider or server, add its `.ovpn` file. If that names
 other files, such as `ca.crt`, choose them together with it.
 
@@ -62,6 +62,8 @@ other files, such as `ca.crt`, choose them together with it.
   collected by [9xN/auto-ovpn](https://github.com/9xN/auto-ovpn). Volunteers run them. Whoever runs one can see which
   sites you visit, and may keep records. Their files also accept any server with a certificate from Let's Encrypt, so
   someone in control of your network could pose as one. Sites that use https stay encrypted either way.
+- **Spreading out.** The app tries the free servers in a random order that favors fast ones, so people don't all end up
+  on the same server. If the connection breaks, it first tries the server it was using.
 - **Servers that don't work.** Volunteers' servers come and go. A free server counts as connected only once Google can be
   reached through it. If yours doesn't work or goes away, another one in the same country takes over, and the panel says
   which one is in use. If none works while you connect, the app gets the latest list and tries once more.

@@ -13,7 +13,7 @@ const MOST: usize = 500;
 /// What LeanBrowser searches with, so a server that does not lead there is of no use.
 const SITE: &str = "www.google.com:443";
 
-/// Picks whichever of the servers answers first, starting with the best ones.
+/// Picks whichever of the servers answers first, starting with a few that are likely fast.
 pub const BEST: &str = "Best available server";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +157,7 @@ impl ServerList {
         profile.unrelated_servers = Some(UnrelatedServers {
             site: SITE.into(),
             prefer_first: name != BEST,
+            speeds: servers.iter().map(|s| s.speed).collect(),
             none_works,
         });
         Some(profile)
@@ -187,7 +188,10 @@ mod tests {
             let count = list.servers().iter().filter(same_country).count();
             assert_eq!(profile.remotes.len(), count);
             assert!(server.name.ends_with(&profile.remotes[0].to_string()));
-            assert!(profile.unrelated_servers.unwrap().prefer_first);
+            let servers = profile.unrelated_servers.unwrap();
+            assert!(servers.prefer_first);
+            assert_eq!(servers.speeds.len(), count);
+            assert_eq!(servers.speeds[0], server.speed);
         }
         assert!(list.profile("JP 1.2.3.4:5").is_none());
     }
