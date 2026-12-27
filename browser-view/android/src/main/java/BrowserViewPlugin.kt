@@ -367,7 +367,6 @@ class BrowserViewPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /** Going back then shows the page as it was, without loading it again. Off by default in a WebView. */
-    @OptIn(WebSettingsCompat.ExperimentalBackForwardCache::class)
     private fun keepPagesForGoingBack(settings: WebSettings) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
             WebSettingsCompat.setBackForwardCacheEnabled(settings, true)
