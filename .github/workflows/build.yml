@@ -229,7 +229,7 @@ jobs:
           wc -l "$list"
 
       # Homebrew would have to build openvpn on an Intel Mac, and on Windows it needs a driver. So
-      # these two check that pages go through the tunnel with WireGuard, which is otherwise off.
+      # Macs and Windows check that pages go through the tunnel with WireGuard, which is otherwise off.
       - name: Open a web page through the VPN (WireGuard)
         if: matrix.smoke && runner.os != 'Linux'
         env:
@@ -248,6 +248,21 @@ jobs:
               for _ in $(seq 30); do tasklist | grep -q msedgewebview2 || break; sleep 1; done
               node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
           esac
+
+      # On an Intel Mac, Homebrew would have to build openvpn.
+      - name: Install from the disk image and open a web page through the VPN
+        if: matrix.target == 'aarch64-apple-darwin'
+        env:
+          SMOKE_VPN: tests/ovpnserver.mjs
+          SMOKE_SCREENSHOT: screencapture -x screenshot-installed.png
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$OUT"/bundle/dmg/*_aarch64.dmg
+          cp -R "$RUNNER_TEMP/dmg/LeanBrowser.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict --verbose=2 /Applications/LeanBrowser.app
+          brew install openvpn
+          export SMOKE_VPN_FILE="$HOME/Library/Application Support/dev.leanbrowser.app/vpn.json"
+          node tests/smoke.mjs /Applications/LeanBrowser.app/Contents/MacOS/lean-browser "{url}"
 
       - name: Open a web page through the VPN
         if: matrix.smoke && runner.os == 'Linux'
