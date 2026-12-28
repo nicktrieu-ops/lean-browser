@@ -32,7 +32,7 @@ libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSError", "NSString"] }
-objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebsiteDataStore", "block2"] }
+objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2"] }
 
 # For the keyboard shortcuts and the ad blocker, in the versions that Tauri uses.
 [target.'cfg(target_os = "linux")'.dependencies]

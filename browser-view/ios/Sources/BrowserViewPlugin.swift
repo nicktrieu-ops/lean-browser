@@ -6,6 +6,7 @@ import WebKit
 
 struct NavigateArgs: Decodable {
   let url: String
+  let incognito: Bool
   let script: String
   /// Runs before anything of the page does.
   let startScript: String
@@ -67,6 +68,10 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
   private var page: WKWebView?
   private var script: String?
   private var usesProxy = false
+  private var proxyPort: UInt16 = 0
+  /// The cookies and files of the private tabs, only in memory, while there are any.
+  private var privateStore: WKWebsiteDataStore?
+  private var pageIsPrivate = false
   private var lastCrash = Date.distantPast
   private let banner = AdBanner()
   /// The ad blocker's rules that WebKit has compiled, and which of them are in use.
@@ -91,6 +96,8 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
         invoke.reject("The browser UI is not ready")
         return
       }
+      if self.page != nil && self.pageIsPrivate != args.incognito { self.closePage() }
+      self.pageIsPrivate = args.incognito
       let view = self.page ?? self.createPage(over: ui)
       self.page = view
       self.setScript(args.script, atStart: args.startScript, in: view)
@@ -119,19 +126,48 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
         if port == 0 { invoke.resolve() } else { invoke.reject("The VPN needs iOS 17 or later.") }
         return
       }
-      self.page?.stopLoading()
-      self.page?.removeFromSuperview()
-      self.page = nil
-      self.script = nil
+      self.closePage()
       self.usesProxy = port != 0
+      self.proxyPort = port
       // Google's ads do not go through the proxy, and would see the real address.
       if self.usesProxy { self.banner.remove() }
-      var configurations: [ProxyConfiguration] = []
-      if let port = NWEndpoint.Port(rawValue: port), self.usesProxy {
-        configurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: port))]
-      }
-      WKWebsiteDataStore.default().proxyConfigurations = configurations
+      self.useProxy(in: WKWebsiteDataStore.default())
+      if let store = self.privateStore { self.useProxy(in: store) }
       invoke.resolve()
+    }
+  }
+
+  @available(iOS 17.0, *)
+  private func useProxy(in store: WKWebsiteDataStore) {
+    var configurations: [ProxyConfiguration] = []
+    if let port = NWEndpoint.Port(rawValue: proxyPort), usesProxy {
+      configurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: port))]
+    }
+    store.proxyConfigurations = configurations
+  }
+
+  private func closePage() {
+    page?.stopLoading()
+    page?.removeFromSuperview()
+    page = nil
+    script = nil
+  }
+
+  /// Closes the private page and forgets what the private pages kept.
+  @objc public func endPrivate(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      if self.pageIsPrivate { self.closePage() }
+      self.privateStore = nil
+      invoke.resolve()
+    }
+  }
+
+  /// Deletes what sites have kept, except for the private pages.
+  @objc public func clearData(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      WKWebsiteDataStore.default().removeData(
+        ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast
+      ) { invoke.resolve() }
     }
   }
 
@@ -293,6 +329,12 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
   private func createPage(over ui: WKWebView) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
+    if pageIsPrivate {
+      let store = privateStore ?? .nonPersistent()
+      if privateStore == nil, #available(iOS 17.0, *) { useProxy(in: store) }
+      privateStore = store
+      config.websiteDataStore = store
+    }
     let view = WKWebView(frame: .zero, configuration: config)
     view.navigationDelegate = self
     view.uiDelegate = self

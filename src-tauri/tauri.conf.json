@@ -16,7 +16,8 @@
         "minWidth": 720,
         "minHeight": 500,
         "resizable": true,
-        "decorations": true
+        "decorations": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {

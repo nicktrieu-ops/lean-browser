@@ -12,11 +12,13 @@ import android.os.Build
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -26,6 +28,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
+import androidx.webkit.ProfileStore
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebSettingsCompat
@@ -45,6 +48,7 @@ import kotlin.math.roundToInt
 @InvokeArg
 class NavigateArgs {
     lateinit var url: String
+    var incognito: Boolean = false
     var script: String = ""
     var startScript: String = ""
     var x: Double = 0.0
@@ -96,6 +100,8 @@ for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTranspor
   if (name in window) Object.defineProperty(window, name, { value: undefined });
 }"""
 
+private const val PRIVATE_PROFILE = "private-"
+
 @TauriPlugin
 class BrowserViewPlugin(first: Activity) : Plugin(first) {
     /** The app's window. Android replaces it when, for example, the font size changes. */
@@ -106,6 +112,10 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
     private var page: WebView? = null
     private var script = ""
     private var usesProxy = false
+
+    /** Holds the cookies and files of the private tabs, and exists while there are any. */
+    private var privateProfile: String? = null
+    private var pageIsPrivate = false
     private var banner = AdBanner(activity)
 
     private val fullscreenClient = FullscreenClient()
@@ -118,7 +128,23 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
     }
 
     override fun load(webView: WebView) {
-        activity.runOnUiThread { keepClearOfSystemBars() }
+        activity.runOnUiThread {
+            keepClearOfSystemBars()
+            deletePrivateProfiles()
+        }
+    }
+
+    /** Android deletes a profile only when no page has used it since the app started. */
+    private fun deletePrivateProfiles() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        val profiles = ProfileStore.getInstance()
+        profiles.allProfileNames.filter { it.startsWith(PRIVATE_PROFILE) }.forEach {
+            try {
+                profiles.deleteProfile(it)
+            } catch (e: IllegalStateException) {
+                Log.w("LeanBrowser", "A private profile is still in use", e)
+            }
+        }
     }
 
     /** Keeps the UI and the page out from under the status bar, navigation bar and keyboard. */
@@ -147,7 +173,13 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
     fun navigate(invoke: Invoke) {
         val args = invoke.parseArgs(NavigateArgs::class.java)
         activity.runOnUiThread {
+            if (args.incognito && !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                invoke.reject("Private tabs need a newer Android System WebView. Update it in the Play Store.")
+                return@runOnUiThread
+            }
             script = args.script
+            if (page != null && pageIsPrivate != args.incognito) closePage()
+            pageIsPrivate = args.incognito
             val view = page ?: createPage(args.startScript).also { page = it }
             place(view, args.x, args.y, args.width, args.height)
             setVisible(true)
@@ -166,6 +198,45 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
                 setVisible(args.visible)
             }
             invoke.resolve()
+        }
+    }
+
+    /** Closes the private page and deletes what the private pages kept. */
+    @Command
+    fun endPrivate(invoke: Invoke) {
+        activity.runOnUiThread {
+            val name = privateProfile
+            privateProfile = null
+            if (name == null) {
+                invoke.resolve()
+                return@runOnUiThread
+            }
+            val profile = ProfileStore.getInstance().getProfile(name)
+            if (pageIsPrivate) {
+                page?.clearCache(true)
+                closePage()
+            }
+            profile?.webStorage?.deleteAllData()
+            profile?.geolocationPermissions?.clearAll()
+            // The next private tabs get another profile, and this one goes when the app starts again.
+            if (profile == null) invoke.resolve()
+            else profile.cookieManager.removeAllCookies { invoke.resolve() }
+        }
+    }
+
+    /** Deletes what sites have kept, except for the private pages. */
+    @Command
+    fun clearData(invoke: Invoke) {
+        activity.runOnUiThread {
+            // The interface's own view shares its cache with the pages.
+            val any = page?.takeIf { !pageIsPrivate } ?: WebView(activity)
+            any.clearCache(true)
+            if (any !== page) any.destroy()
+            WebStorage.getInstance().deleteAllData()
+            CookieManager.getInstance().removeAllCookies {
+                CookieManager.getInstance().flush()
+                invoke.resolve()
+            }
         }
     }
 
@@ -353,6 +424,12 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createPage(startScript: String): WebView {
         val view = WebView(activity)
+        if (pageIsPrivate) {
+            // Before anything else, because a view that was used can't change its profile.
+            val name = privateProfile ?: "$PRIVATE_PROFILE${System.currentTimeMillis()}".also { privateProfile = it }
+            ProfileStore.getInstance().getOrCreateProfile(name)
+            WebViewCompat.setProfile(view, name)
+        }
         view.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true

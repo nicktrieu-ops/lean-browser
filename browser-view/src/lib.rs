@@ -27,6 +27,8 @@ pub struct Bounds {
 #[serde(rename_all = "camelCase")]
 struct NavigateArgs<'a> {
     url: &'a str,
+    /// Keeps cookies and files apart from the usual ones, until `end_private`.
+    incognito: bool,
     /// JavaScript to run in every page, empty for none.
     script: &'a str,
     /// The same, before anything of the page runs, also in the frames of a page.
@@ -109,6 +111,7 @@ impl<R: Runtime> BrowserView<R> {
     pub async fn navigate(
         &self,
         url: &str,
+        incognito: bool,
         script: &str,
         start_script: &str,
         bounds: Bounds,
@@ -117,12 +120,21 @@ impl<R: Runtime> BrowserView<R> {
             "navigate",
             NavigateArgs {
                 url,
+                incognito,
                 script,
                 start_script,
                 bounds,
             },
         )
         .await
+    }
+
+    pub async fn end_private(&self) -> Result<(), String> {
+        self.run("endPrivate", ()).await
+    }
+
+    pub async fn clear_data(&self) -> Result<(), String> {
+        self.run("clearData", ()).await
     }
 
     pub async fn set_bounds(&self, bounds: Bounds, visible: bool) -> Result<(), String> {

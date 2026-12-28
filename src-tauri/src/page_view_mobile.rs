@@ -29,6 +29,7 @@ pub async fn show(
     tab: u32,
     url: Url,
     load: bool,
+    private: bool,
     inject_js: &str,
     bounds: Bounds,
 ) -> Result<(), String> {
@@ -42,8 +43,19 @@ pub async fn show(
     #[cfg(target_os = "android")]
     let start_js = crate::shield::YOUTUBE;
     app.browser_view()
-        .navigate(url.as_str(), inject_js, &start_js, bounds.0)
+        .navigate(url.as_str(), private, inject_js, &start_js, bounds.0)
         .await
+}
+
+/// Forgets what the private pages kept, and closes the one that is open.
+pub async fn end_private(app: &AppHandle) -> Result<(), String> {
+    CURRENT.store(0, Ordering::SeqCst);
+    app.browser_view().end_private().await
+}
+
+/// Deletes the cookies, saved data and cached files of all sites.
+pub async fn clear_data(app: &AppHandle) -> Result<(), String> {
+    app.browser_view().clear_data().await
 }
 
 /// Makes the next page load through the VPN's proxy, or directly for `None`. The page that is open

@@ -95,6 +95,7 @@ async fn show_tab(
     tab: u32,
     url: String,
     load: bool,
+    private: bool,
     area: Area,
 ) -> Result<Option<String>, String> {
     let url = Url::parse(&url).map_err(|e| format!("Invalid URL '{url}': {e}"))?;
@@ -108,7 +109,7 @@ async fn show_tab(
         hide
     };
     let before = page_view::url(&app).await;
-    page_view::show(&app, tab, url, load, &inject_js, area.into()).await?;
+    page_view::show(&app, tab, url, load, private, &inject_js, area.into()).await?;
     Ok(before.filter(|_| load))
 }
 
@@ -200,13 +201,22 @@ async fn open_external(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// The page to open at launch, from `lean-browser <url>` or the `LEANBROWSER_URL` variable.
+#[derive(serde::Serialize)]
+struct Startup {
+    url: Option<String>,
+    private: bool,
+}
+
+/// The page to open at launch, from `lean-browser [--private] <url>` or the `LEANBROWSER_URL` variable.
 #[tauri::command]
-fn startup_url() -> Option<String> {
-    std::env::args()
-        .skip(1)
-        .chain(std::env::var("LEANBROWSER_URL"))
-        .find(|arg| arg.starts_with("http://") || arg.starts_with("https://"))
+fn startup() -> Startup {
+    Startup {
+        url: std::env::args()
+            .skip(1)
+            .chain(std::env::var("LEANBROWSER_URL"))
+            .find(|arg| arg.starts_with("http://") || arg.starts_with("https://")),
+        private: std::env::args().any(|arg| arg == "--private"),
+    }
 }
 
 #[tauri::command]
@@ -303,6 +313,21 @@ fn clear_history(app: AppHandle, state: State<AppState>) {
     save_store(&app, &core);
 }
 
+/// Deletes the history, and the cookies, saved data and cached files of all sites.
+#[tauri::command]
+async fn clear_browsing_data(app: AppHandle) -> Result<(), String> {
+    page_view::clear_data(&app).await?;
+    clear_history(app.clone(), app.state());
+    Ok(())
+}
+
+/// Forgets what the private pages kept. On computers that goes with the last private tab.
+#[cfg(mobile)]
+#[tauri::command]
+async fn end_private(app: AppHandle) -> Result<(), String> {
+    page_view::end_private(&app).await
+}
+
 /// Bookmarks and past pages for what is typed in the address bar.
 #[tauri::command]
 fn suggest(state: State<AppState>, input: String) -> Vec<Bookmark> {
@@ -335,7 +360,10 @@ pub fn run() {
                 blocker.block_cookies = cookies;
             });
             #[cfg(desktop)]
-            shortcuts::install(app.handle())?;
+            {
+                page_view::finish_clearing(app.handle());
+                shortcuts::install(app.handle())?;
+            }
             vpn::restore(app.handle());
             shield::start(app.handle());
             Ok(())
@@ -362,7 +390,7 @@ pub fn run() {
             open_external,
             read_page,
             update::check_update,
-            startup_url,
+            startup,
             ads::get_ads,
             ads::get_partners,
             ads::get_search_engine,
@@ -400,6 +428,9 @@ pub fn run() {
             record_history,
             list_history,
             clear_history,
+            clear_browsing_data,
+            #[cfg(mobile)]
+            end_private,
             suggest,
         ])
         .build(tauri::generate_context!())

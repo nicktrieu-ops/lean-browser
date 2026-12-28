@@ -5,6 +5,8 @@ use crate::shield;
 use lean_browser_core::downloader::PAGE_SCAN;
 use lean_browser_core::PageVideo;
 use serde::Serialize;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,6 +22,8 @@ use tauri_plugin_opener::OpenerExt;
 
 const TAB_PREFIX: &str = "tab-";
 const POPUP_PREFIX: &str = "popup-";
+/// Cookies and caches of pages that loaded through the VPN, on Windows and Linux.
+const VPN_PAGES: &str = "vpn-pages";
 
 pub struct Bounds {
     position: LogicalPosition<f64>,
@@ -37,6 +41,9 @@ impl Bounds {
 
 /// The tab that is showing. 0 is none.
 static CURRENT: AtomicU32 = AtomicU32::new(0);
+
+/// The open tabs that keep nothing once the last of them closes.
+static PRIVATE: Mutex<BTreeSet<u32>> = Mutex::new(BTreeSet::new());
 
 /// What happens in a tab, for the interface.
 #[derive(Clone, Serialize)]
@@ -80,6 +87,7 @@ pub async fn show(
     tab: u32,
     url: Url,
     load: bool,
+    private: bool,
     inject_js: &str,
     bounds: Bounds,
 ) -> Result<(), String> {
@@ -93,7 +101,7 @@ pub async fn show(
         let _ = webview.show();
         let _ = webview.set_focus();
     } else {
-        create(app, tab, url, inject_js, bounds)?;
+        create(app, tab, url, private, inject_js, bounds)?;
     }
     for other in tabs(app).filter(|other| other.label() != label(tab)) {
         let _ = other.hide();
@@ -105,6 +113,7 @@ fn create(
     app: &AppHandle,
     tab: u32,
     url: Url,
+    private: bool,
     inject_js: &str,
     bounds: Bounds,
 ) -> Result<(), String> {
@@ -141,7 +150,7 @@ fn create(
             let empty = matches!(url.scheme(), "about" | "blob");
             if !through_vpn && (empty || (web && features.size().is_some())) {
                 #[cfg(not(target_os = "macos"))]
-                return open_popup(&links, tab, features).unwrap_or(NewWindowResponse::Deny);
+                return open_popup(&links, tab, private, features).unwrap_or(NewWindowResponse::Deny);
                 // Here the windows of a page close with it.
                 #[cfg(target_os = "macos")]
                 return NewWindowResponse::Allow;
@@ -192,13 +201,23 @@ fn create(
     if let Some(agent) = crate::macos_agent::user_agent() {
         builder = builder.user_agent(&agent);
     }
+    #[cfg(windows)]
+    {
+        builder = builder.additional_browser_args(BROWSER_ARGS);
+    }
     if let Some(port) = route {
         builder = through_proxy(app, builder, port)?;
+    }
+    if private {
+        builder = without_traces(app, builder, route)?;
     }
 
     let webview = window
         .add_child(builder, bounds.position, bounds.size)
         .map_err(|e| format!("Failed to create native browser webview: {e}"))?;
+    if private {
+        PRIVATE.lock().unwrap().insert(tab);
+    }
     #[cfg(windows)]
     let _ = crate::shortcuts::listen(app, &webview);
     let _ = shield::protect(app, &webview);
@@ -220,6 +239,7 @@ fn create(
 fn open_popup(
     app: &AppHandle,
     tab: u32,
+    private: bool,
     features: NewWindowFeatures,
 ) -> tauri::Result<NewWindowResponse<tauri::Wry>> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -228,6 +248,7 @@ fn open_popup(
     let links = app.clone();
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
         .window_features(features)
+        .incognito(private)
         .title("LeanBrowser")
         .on_document_title_changed(|window, title| {
             let _ = window.set_title(&title);
@@ -298,6 +319,16 @@ pub fn reload_crashed(webview: &Webview) {
 
 /// Ends a tab's page, with its sound.
 pub async fn close(app: &AppHandle, tab: u32) -> Result<(), String> {
+    let last_private = {
+        let mut private = PRIVATE.lock().unwrap();
+        private.remove(&tab) && private.is_empty()
+    };
+    // The windows of private pages share their cookies, and would keep them alive.
+    if last_private {
+        close_popups(app);
+        #[cfg(target_os = "macos")]
+        let _ = app.run_on_main_thread(crate::macos_proxy::end_private);
+    }
     app.get_webview(&label(tab))
         .map_or(Ok(()), |w| w.close().map_err(|e| e.to_string()))
 }
@@ -355,6 +386,99 @@ const BLOCK_WEBRTC: &str = r#"for (const name of ["RTCPeerConnection", "webkitRT
   if (name in window) Object.defineProperty(window, name, { value: undefined });
 }"#;
 
+/// Tauri's own arguments without `msSmartScreenProtection` in the list of what to turn off, so that
+/// Windows warns of dangerous pages and files. Views that share a folder need the same arguments, so
+/// `tauri.conf.json` repeats these for the interface.
+#[cfg(any(windows, test))]
+const BROWSER_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required";
+
+/// Hands something that belongs to the main thread to a builder, which carries it back there.
+#[cfg(not(windows))]
+struct OnMain<T>(T);
+#[cfg(not(windows))]
+unsafe impl<T> Send for OnMain<T> {}
+
+/// Lets a page keep its cookies and files only in memory, together with the other private tabs.
+fn without_traces(
+    app: &AppHandle,
+    builder: WebviewBuilder<tauri::Wry>,
+    _route: Option<u16>,
+) -> Result<WebviewBuilder<tauri::Wry>, String> {
+    let builder = builder.incognito(true);
+    let open: Vec<u32> = PRIVATE.lock().unwrap().iter().copied().collect();
+    let first = open.into_iter().find_map(|tab| app.get_webview(&label(tab)));
+
+    // By itself, each view would have cookies of its own here, so that signing in would only work
+    // in one tab.
+    #[cfg(target_os = "linux")]
+    if let Some(first) = first {
+        let (tx, rx) = std::sync::mpsc::channel();
+        first
+            .with_webview(move |view| {
+                let _ = tx.send(OnMain(view.inner()));
+            })
+            .map_err(|e| e.to_string())?;
+        let related = rx.recv().map_err(|e| e.to_string())?;
+        return Ok(builder.with_related_view(related.0));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.run_on_main_thread(move || {
+            let made = crate::macos_proxy::private_configuration(_route, first.is_none());
+            let _ = tx.send(made.map(OnMain));
+        })
+        .map_err(|e| e.to_string())?;
+        let configuration = rx.recv().map_err(|e| e.to_string())??;
+        return Ok(builder.with_webview_configuration(configuration.0));
+    }
+    // On Windows the private views of one folder share them already.
+    #[cfg(windows)]
+    let _ = first;
+    #[cfg(not(target_os = "macos"))]
+    Ok(builder)
+}
+
+/// Deletes the cookies, saved data and cached files of all sites. Private tabs keep theirs, which
+/// go when they close.
+pub async fn clear_data(app: &AppHandle) -> Result<(), String> {
+    let through_vpn = app.state::<Vpn>().route().map_or(true, |route| route.is_some());
+    let private = PRIVATE.lock().unwrap().clone();
+    let page = tabs(app).find(|page| !private.iter().any(|tab| page.label() == label(*tab)));
+    let mut views: Vec<Webview> = app.get_webview("main").into_iter().collect();
+    // Except on macOS, pages have a folder of their own while the VPN is on.
+    let vpn_pages = page.filter(|_| through_vpn);
+    if let Some(note) = clear_later(app) {
+        if vpn_pages.is_some() {
+            let _ = std::fs::remove_file(note);
+        } else if note.parent().is_some_and(|folder| folder.exists()) {
+            std::fs::write(note, "").map_err(|e| e.to_string())?;
+        }
+    }
+    views.extend(vpn_pages);
+    for view in views {
+        view.clear_all_browsing_data().map_err(|e| e.to_string())?;
+    }
+    // The views do not say when they are done.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    Ok(())
+}
+
+/// The folder for pages that load through the VPN can only be cleared by such a page. Without one,
+/// this file marks it, and `finish_clearing` deletes the folder at the next launch.
+fn clear_later(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_local_data_dir().ok()?.join(VPN_PAGES).join("clear-at-launch"))
+}
+
+pub fn finish_clearing(app: &AppHandle) {
+    if let Some(note) = clear_later(app).filter(|note| note.exists()) {
+        if let Some(Err(error)) = note.parent().map(std::fs::remove_dir_all) {
+            eprintln!("Could not clear the data of sites opened through the VPN: {error}");
+        }
+    }
+}
+
 /// Points a new page view at the VPN's proxy.
 fn through_proxy(
     app: &AppHandle,
@@ -369,7 +493,7 @@ fn through_proxy(
         let data = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
         let proxy = Url::parse(&format!("socks5://127.0.0.1:{port}")).map_err(|e| e.to_string())?;
         builder
-            .data_directory(data.join("vpn-pages"))
+            .data_directory(data.join(VPN_PAGES))
             .proxy_url(proxy)
     };
     // On macOS `set_proxy` has already done it.
@@ -379,9 +503,7 @@ fn through_proxy(
     // This replaces the arguments that Tauri sets, so they are repeated here.
     #[cfg(windows)]
     let builder = builder.additional_browser_args(&format!(
-        "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-         --autoplay-policy=no-user-gesture-required \
-         --proxy-server=socks5://127.0.0.1:{port} \
+        "{BROWSER_ARGS} --proxy-server=socks5://127.0.0.1:{port} \
          --force-webrtc-ip-handling-policy=disable_non_proxied_udp"
     ));
     Ok(builder)
@@ -399,6 +521,7 @@ pub async fn set_proxy(app: &AppHandle, _port: Option<u16>) -> Result<(), String
     for webview in tabs(app) {
         webview.close().map_err(|e| e.to_string())?;
     }
+    PRIVATE.lock().unwrap().clear();
     // After they have closed, so that none of them goes around the VPN.
     #[cfg(target_os = "macos")]
     if _port.is_none() {
@@ -491,4 +614,17 @@ pub async fn ask(app: &AppHandle, js: &str) -> Option<String> {
         })
         .ok()?;
     tokio::time::timeout(Duration::from_secs(3), rx).await.ok()?.ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BROWSER_ARGS;
+
+    #[test]
+    fn the_interface_has_the_same_arguments_as_the_pages() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["app"]["windows"][0]["additionalBrowserArgs"], BROWSER_ARGS);
+        assert!(!BROWSER_ARGS.contains("SmartScreen"));
+    }
 }

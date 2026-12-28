@@ -55,6 +55,8 @@ farServer.keepAliveTimeout = 60000;
 farServer.on("connection", () => (far.connections += 1));
 
 const said = [];
+/** The cookies that came with each visit. */
+const visits = [];
 const server = createServer((req, res) => {
   const { pathname, searchParams } = new URL(req.url, base);
   if (pathname === "/say") {
@@ -64,6 +66,12 @@ const server = createServer((req, res) => {
   if (pathname === "/file") {
     res.setHeader("Content-Disposition", 'attachment; filename="notes.txt"');
     return res.end("hello");
+  }
+  if (pathname === "/visit") {
+    visits.push(req.headers.cookie || "");
+    res.setHeader("Set-Cookie", `visit=${visits.length}; Max-Age=86400`);
+    res.setHeader("Content-Type", "text/html");
+    return res.end("<title>Visit</title>visit");
   }
   if (pathname === "/silent") return; // Never answers.
   res.setHeader("Content-Type", "text/html");
@@ -242,6 +250,46 @@ async function test() {
   });
   if (loads("Popup")) finish("a window opened without a click");
   if (app.exitCode !== null) finish(`the app ended with ${app.exitCode}`);
+
+  const saved = () => JSON.parse(readFileSync(file, "utf8")).history;
+  const visit = async (what, cookie) => {
+    const count = visits.length;
+    await go(`${base}/visit?${count}`);
+    await until(what, () => visits.length > count);
+    if (visits[count] !== cookie) finish(`${what}: the cookie was "${visits[count]}", not "${cookie}"`);
+    await wait(800);
+  };
+  await visit("a site sets a cookie", "");
+  await until("the history has the visit", () => saved().some((h) => h.url.endsWith("/visit?0")));
+  keys("ctrl+shift+n");
+  await wait(700);
+  shot("private");
+  await visit("a private tab has no cookies of the usual ones", "");
+  keys("ctrl+t");
+  await wait(500);
+  await visit("private tabs share their cookies", "visit=2");
+  keys("ctrl+w");
+  await wait(500);
+  keys("ctrl+w");
+  await wait(1000);
+  await visit("the usual tabs keep their cookies", "visit=1");
+  keys("ctrl+shift+n");
+  await wait(700);
+  await visit("closing the private tabs forgets their cookies", "");
+  keys("ctrl+w");
+  await wait(1000);
+  if (saved().some((h) => /visit\?[124]$/.test(h.url))) finish("the history has private pages");
+
+  await command("clear browsing");
+  await wait(500);
+  keys("Return");
+  await wait(300);
+  shot("clear");
+  keys("Return");
+  await until("the history is cleared", () => saved().length === 0);
+  await wait(1000);
+  keys("Escape");
+  await visit("the cookies are cleared", "");
 
   keys("ctrl+1");
   await wait(2000);
