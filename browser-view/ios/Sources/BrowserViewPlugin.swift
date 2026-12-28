@@ -397,6 +397,70 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     if !again { webView.reload() }
   }
 
+  /// Files that WebKit can't show, or that the site wants saved, go to the app's folder in the Files app.
+  func webView(
+    _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    let header = (response.response as? HTTPURLResponse)?
+      .value(forHTTPHeaderField: "Content-Disposition")
+    let isFile = header?.lowercased().hasPrefix("attachment") == true
+    if #available(iOS 14.5, *), isFile || !response.canShowMIMEType {
+      decisionHandler(.download)
+    } else {
+      decisionHandler(.allow)
+    }
+  }
+
+  @available(iOS 14.5, *)
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) {
+    download.delegate = self
+  }
+
+  /// Asks first, because a page can start this by itself.
+  @available(iOS 14.5, *)
+  func download(
+    _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+    completionHandler: @escaping (URL?) -> Void
+  ) {
+    let site = response.url?.host ?? "this page"
+    let question = UIAlertController(
+      title: "Save \(suggestedFilename) from \(site)?", message: nil, preferredStyle: .alert)
+    question.addAction(UIAlertAction(title: "Don't", style: .cancel) { _ in completionHandler(nil) })
+    question.addAction(
+      UIAlertAction(title: "Save", style: .default) { _ in
+        let name = suggestedFilename as NSString
+        completionHandler(try? VideoSaver.freePlace(name.deletingPathExtension, name.pathExtension))
+      })
+    guard let controller = manager.viewController, controller.presentedViewController == nil else {
+      completionHandler(nil)
+      return
+    }
+    controller.present(question, animated: true)
+  }
+
+  @available(iOS 14.5, *)
+  func downloadDidFinish(_ download: WKDownload) {
+    say("Saved in the Files app, under LeanBrowser")
+  }
+
+  @available(iOS 14.5, *)
+  func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    // Pressing "Don't" also ends here.
+    if (error as NSError).code != NSURLErrorCancelled {
+      say("The file could not be saved: \(error.localizedDescription)")
+    }
+  }
+
+  private func say(_ text: String) {
+    guard let controller = manager.viewController, controller.presentedViewController == nil else { return }
+    let alert = UIAlertController(title: text, message: nil, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "OK", style: .default))
+    controller.present(alert, animated: true)
+  }
+
   /// Links that ask for a new window open in the same view.
   func webView(
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -406,6 +470,9 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     return nil
   }
 }
+
+@available(iOS 14.5, *)
+extension BrowserViewPlugin: WKDownloadDelegate {}
 
 @_cdecl("init_plugin_browser_view")
 func initPlugin() -> Plugin {

@@ -13,7 +13,9 @@ import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -119,6 +121,7 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
     private var banner = AdBanner(activity)
 
     private val fullscreenClient = FullscreenClient()
+    private val questions = Questions { activity }
 
     /** The back button leaves fullscreen, then goes back in the page, then leaves the app. */
     private val backCallback = object : OnBackPressedCallback(false) {
@@ -386,6 +389,7 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
 
     private fun closePage() {
         if (fullscreenClient.isShowing) fullscreenClient.onHideCustomView()
+        questions.close()
         page?.let {
             (it.parent as? ViewGroup)?.removeView(it)
             it.destroy()
@@ -448,6 +452,10 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
         if (usesProxy) WebViewCompat.addDocumentStartJavaScript(view, BLOCK_WEBRTC, setOf("*"))
         view.webViewClient = PageClient()
         view.webChromeClient = fullscreenClient
+        val cookies = if (pageIsPrivate) WebViewCompat.getProfile(view).cookieManager else CookieManager.getInstance()
+        view.setDownloadListener { url, agent, disposition, type, _ ->
+            questions.saveFile(url, agent, disposition, type, cookies.getCookie(url), usesProxy)
+        }
         content.addView(view)
         // The callback added last is asked first, so this has to come after the UI's own.
         (activity as? AppCompatActivity)?.let {
@@ -516,7 +524,7 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
         }
     }
 
-    /** Lets videos go fullscreen, which a plain WebView does not do. */
+    /** Videos in fullscreen, choosing files, the camera and the microphone, which a plain WebView does not do. */
     private inner class FullscreenClient : WebChromeClient() {
         private var fullscreen: View? = null
         private var callback: CustomViewCallback? = null
@@ -541,6 +549,16 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
             )
             updateBackCallback()
         }
+
+        override fun onShowFileChooser(
+            view: WebView,
+            chosen: ValueCallback<Array<Uri>?>,
+            params: FileChooserParams
+        ): Boolean = questions.chooseFiles(params, chosen)
+
+        override fun onPermissionRequest(request: PermissionRequest) = questions.allow(request)
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) = questions.close()
 
         override fun onHideCustomView() {
             fullscreen?.let { content.removeView(it) }

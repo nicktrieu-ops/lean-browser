@@ -10,6 +10,9 @@ on:
         description: Also build for macOS and iOS, and for ARM computers
         type: boolean
         default: true
+      sign:
+        description: Sign the computer apps, for a release
+        type: boolean
 
 permissions:
   contents: read
@@ -86,11 +89,56 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb imagemagick xdotool openbox
 
+      # Only for releases. docs/signing.md says what they are and how to make them. Without
+      # them the apps build as before: they work, but Macs and Windows warn about them or block them,
+      # and they can't update themselves.
+      - name: Choose how to sign
+        env:
+          APPLE_CERTIFICATE: ${{ inputs.sign && secrets.APPLE_CERTIFICATE || '' }}
+          AZURE_CLIENT_SECRET: ${{ inputs.sign && secrets.AZURE_CLIENT_SECRET || '' }}
+          UPDATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+          AZURE_SIGNING: ${{ vars.AZURE_SIGNING }}
+        run: |
+          echo '{}' > signing.json
+          add() { jq "$@" signing.json > new.json && mv new.json signing.json; }
+          if [ "$RUNNER_OS" = macOS ] && [ -n "$APPLE_CERTIFICATE" ]; then
+            echo "APPLE_SIGNING_IDENTITY=Developer ID Application" >> "$GITHUB_ENV"
+          fi
+          if [ "$RUNNER_OS" = Windows ] && [ -n "$AZURE_CLIENT_SECRET" ]; then
+            cargo install --locked artifact-signing-cli
+            add --arg options "$AZURE_SIGNING" \
+              '.bundle.windows.signCommand = "artifact-signing-cli \($options) -d LeanBrowser %1"'
+          fi
+          if [ -n "$UPDATE_KEY" ]; then
+            add --arg key "$UPDATE_PUBLIC_KEY" '.bundle.createUpdaterArtifacts = true | .plugins.updater = {
+              pubkey: ($key | if . == "" then error("UPDATE_PUBLIC_KEY is missing") else . end),
+              endpoints: ["https://github.com/nicktrieu-ops/lean-browser/releases/latest/download/latest.json"]
+            }'
+          fi
+          cat signing.json
+
       # On a Mac, making the disk image can fail with "couldn't eject: Resource busy", most often on
       # Intel. The app is compiled by then, so another try only packages it again.
       - name: Build
+        env:
+          APPLE_CERTIFICATE: ${{ inputs.sign && secrets.APPLE_CERTIFICATE || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ inputs.sign && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_ID: ${{ inputs.sign && secrets.APPLE_ID || '' }}
+          APPLE_PASSWORD: ${{ inputs.sign && secrets.APPLE_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ inputs.sign && secrets.APPLE_TEAM_ID || '' }}
+          AZURE_CLIENT_ID: ${{ inputs.sign && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ inputs.sign && secrets.AZURE_CLIENT_SECRET || '' }}
+          AZURE_TENANT_ID: ${{ inputs.sign && secrets.AZURE_TENANT_ID || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.sign && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
-          build() { cargo tauri build --ci --target ${{ matrix.target }} -- --locked 2>&1 | tee build.log; }
+          # Tauri takes an empty certificate or key for a broken one.
+          if [ -z "$APPLE_CERTIFICATE" ]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; fi
+          build() { cargo tauri build --ci --config "$(jq -c . signing.json)" --target ${{ matrix.target }} -- --locked 2>&1 | tee build.log; }
           for try in 1 2 3 4; do
             build && exit
             if [ $try = 4 ] || ! grep -q "Resource busy" build.log; then exit 1; fi
@@ -101,9 +149,16 @@ jobs:
             done
           done
 
-      - name: Verify macOS ad-hoc signature
+      - name: Verify the macOS signature
         if: runner.os == 'macOS'
-        run: codesign --verify --deep --strict --verbose=2 "$OUT/bundle/macos/LeanBrowser.app"
+        run: |
+          app="$OUT/bundle/macos/LeanBrowser.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign --display --entitlements - "$app"
+          if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            xcrun stapler validate "$app"
+            spctl --assess --type execute --verbose=2 "$app"
+          fi
 
       - name: Open a web page in the app
         if: matrix.smoke
@@ -114,6 +169,18 @@ jobs:
             Linux) xvfb-run -a -s "-screen 0 1400x900x24" node tests/smoke.mjs "$OUT/lean-browser" "{url}" ;;
             macOS) node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" "{url}" ;;
             Windows) node tests/smoke.mjs "$OUT/lean-browser.exe" "{url}" ;;
+          esac
+
+      # On Linux tests/tabs.mjs does this, and more.
+      - name: Open a web page in a private tab
+        if: matrix.smoke && runner.os != 'Linux'
+        run: |
+          case "$RUNNER_OS" in
+            macOS) node tests/smoke.mjs "$OUT/bundle/macos/LeanBrowser.app/Contents/MacOS/lean-browser" --private "{url}" ;;
+            Windows)
+              # WebView2 refuses to start while the last app's browser is still shutting down.
+              for _ in $(seq 30); do tasklist | grep -q msedgewebview2 || break; sleep 1; done
+              node tests/smoke.mjs "$OUT/lean-browser.exe" --private "{url}" ;;
           esac
 
       - name: Use tabs, links, shortcuts and suggestions
@@ -192,10 +259,16 @@ jobs:
         run: |
           mkdir dist
           find "$OUT/bundle" -type f \( -name 'LeanBrowser*.dmg' -o -name '*.msi' -o -name '*-setup.exe' \
-            -o -name '*.deb' -o -name '*.rpm' -o -name 'LeanBrowser*.AppImage' \) -exec cp {} dist/ \;
+            -o -name '*.deb' -o -name '*.rpm' -o -name 'LeanBrowser*.AppImage' -o -name 'LeanBrowser*.sig' \) -exec cp {} dist/ \;
           if [ "$RUNNER_OS" = macOS ]; then
             arch=${{ matrix.target == 'aarch64-apple-darwin' && 'aarch64' || 'x64' }}
-            tar -czf "dist/LeanBrowser_$arch.app.tar.gz" -C "$OUT/bundle/macos" LeanBrowser.app
+            packed="$OUT/bundle/macos/LeanBrowser.app.tar.gz"
+            if [ -f "$packed.sig" ]; then
+              cp "$packed" "dist/LeanBrowser_$arch.app.tar.gz"
+              mv "dist/LeanBrowser.app.tar.gz.sig" "dist/LeanBrowser_$arch.app.tar.gz.sig"
+            else
+              tar -czf "dist/LeanBrowser_$arch.app.tar.gz" -C "$OUT/bundle/macos" LeanBrowser.app
+            fi
           fi
           ls -l dist
       - uses: actions/upload-artifact@v4

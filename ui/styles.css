@@ -980,10 +980,8 @@ kbd {
 .hidden { display: none !important; }
 
 /* Private tabs look different everywhere, so that nobody mistakes them for the usual ones. */
-[data-private] { --chrome: #2b1d45; --hover: #3c2b5c; --active: #4b3871; --border: #49376c; --muted: #c3b8d8; --text: #f4f0fb; }
+[data-private] { color-scheme: dark; --bg: #1b1230; --surface: #22173a; --chrome: #2b1d45; --hover: #3c2b5c; --active: #4b3871; --border: #49376c; --muted: #c3b8d8; --text: #f4f0fb; }
 [data-private] .ws-chip { background: #7c4dcc; color: #fff; }
-[data-private] .new-tab-page { --bg: #1b1230; background: var(--bg); }
-[data-private] .panel, [data-private] .palette, [data-private] .suggestions { --surface: #22173a; --bg: #1b1230; }
 .private-note { display: none; max-width: 460px; margin: 0 auto 22px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .private-note h2 { color: var(--text); font-size: 16px; }
 .private-note p, .private-note button { margin-top: 8px; }

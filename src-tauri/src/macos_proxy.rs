@@ -22,7 +22,8 @@ thread_local! {
 /// `None` goes back to loading pages directly.
 pub fn set(port: Option<u16>) -> Result<(), String> {
     let main_thread = MainThreadMarker::new().ok_or("Not on the main thread")?;
-    set_for(&unsafe { WKWebsiteDataStore::defaultDataStore(main_thread) }, port)
+    let store = unsafe { WKWebsiteDataStore::defaultDataStore(main_thread) };
+    set_for(&store, port)
 }
 
 /// For a new private tab. `first` forgets what the private tabs before it had.

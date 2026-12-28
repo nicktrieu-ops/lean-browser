@@ -1,6 +1,6 @@
 import AVFoundation
 
-/// Puts downloaded videos in the app's folder, which the Files app shows.
+/// Puts downloaded videos and files in the app's folder, which the Files app shows.
 enum VideoSaver {
   static func folder() throws -> URL {
     try FileManager.default.url(
@@ -25,12 +25,13 @@ enum VideoSaver {
   }
 
   /// "name.mp4", or "name 2.mp4" if that is taken.
-  private static func freePlace(_ name: String, _ ending: String) throws -> URL {
+  static func freePlace(_ name: String, _ ending: String) throws -> URL {
     let folder = try self.folder()
-    var place = folder.appendingPathComponent("\(name).\(ending)")
+    let ending = ending.isEmpty ? "" : ".\(ending)"
+    var place = folder.appendingPathComponent("\(name)\(ending)")
     var number = 2
     while FileManager.default.fileExists(atPath: place.path) {
-      place = folder.appendingPathComponent("\(name) \(number).\(ending)")
+      place = folder.appendingPathComponent("\(name) \(number)\(ending)")
       number += 1
     }
     return place

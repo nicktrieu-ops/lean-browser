@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 #[cfg(not(windows))]
 use std::time::Instant;
-use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, PermissionResponse, WebviewBuilder};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, Url, Webview, WebviewUrl,
 };
@@ -160,6 +160,8 @@ fn create(
             }
             NewWindowResponse::Deny
         })
+        // Without this a Mac gives every site the camera and the microphone without asking.
+        .on_permission_request(|_, _| PermissionResponse::Default)
         .on_document_title_changed(move |_, title| tell(&titles, tab, "title", title))
         .on_page_load(move |webview, page| {
             // The initialization script stays as it was when the tab opened, and the ad blocker may
