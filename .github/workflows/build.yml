@@ -46,11 +46,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest often waits so long for a machine that the job times out, so both Mac builds
-        # use the Intel runner. It cannot run the Apple Silicon app; ci.yml launches that one.
+        # GitHub gives up on a job when no machine is free within 15 minutes. It happens with both kinds
+        # of Mac, so each app is built on its own kind, which also lets it run there.
         include: >-
           ${{ fromJSON(inputs.macs && '[
-            { "name": "macOS Apple Silicon", "os": "macos-15-intel", "target": "aarch64-apple-darwin", "smoke": false },
+            { "name": "macOS Apple Silicon", "os": "macos-15", "target": "aarch64-apple-darwin", "smoke": true },
             { "name": "macOS Intel", "os": "macos-15-intel", "target": "x86_64-apple-darwin", "smoke": true },
             { "name": "Windows x64", "os": "windows-latest", "target": "x86_64-pc-windows-msvc", "smoke": true },
             { "name": "Windows ARM", "os": "windows-11-arm", "target": "aarch64-pc-windows-msvc", "smoke": true },
@@ -376,7 +376,7 @@ jobs:
   ios:
     name: iOS
     if: inputs.macs
-    runs-on: macos-15-intel # Like the Mac builds. The simulator then runs an Intel build.
+    runs-on: macos-15-intel # The simulator then runs an Intel build.
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
