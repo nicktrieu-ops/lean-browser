@@ -19,14 +19,17 @@ use tokio::io::{AsyncRead, AsyncWrite, DuplexStream, ReadBuf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Sleep;
 
-const RECEIVE_BUFFER: usize = 512 * 1024;
+/// How much of a download can be on its way at once, which limits its speed on far servers: this
+/// carries 80 Mbit/s with 200 ms there and back. Memory is only used once data fills it.
+const RECEIVE_BUFFER: usize = 2 * 1024 * 1024;
 const SEND_BUFFER: usize = 128 * 1024;
 const PIPE_BUFFER: usize = 64 * 1024;
 const TICK: Duration = Duration::from_millis(250);
 
 pub enum Command {
     Connect(SocketAddr, oneshot::Sender<DuplexStream>),
-    Resolve(String, DnsQueryType, oneshot::Sender<Vec<IpAddr>>),
+    /// Asks one of the `dns_servers`, by its place among them.
+    Resolve(String, DnsQueryType, usize, oneshot::Sender<Vec<IpAddr>>),
     Rebind,
 }
 
@@ -45,6 +48,7 @@ struct Connection {
 }
 
 struct Query {
+    socket: SocketHandle,
     handle: QueryHandle,
     reply: oneshot::Sender<Vec<IpAddr>>,
 }
@@ -55,7 +59,9 @@ pub struct Engine {
     packets: PacketQueue,
     interface: Interface,
     sockets: SocketSet<'static>,
-    dns: SocketHandle,
+    /// One for each of the `dns_servers`.
+    dns: Vec<SocketHandle>,
+    dns_servers: Vec<IpAddress>,
     connections: Vec<Connection>,
     queries: Vec<Query>,
     next_port: u16,
@@ -109,8 +115,7 @@ impl Engine {
     ) -> Self {
         let mut packets = PacketQueue::new(network.read().unwrap().mtu);
         let interface = interface(&mut packets);
-        let mut sockets = SocketSet::new(Vec::new());
-        let dns = sockets.add(dns::Socket::new(&[], Vec::new()));
+        let sockets = SocketSet::new(Vec::new());
 
         let mut engine = Self {
             link,
@@ -118,7 +123,8 @@ impl Engine {
             packets,
             interface,
             sockets,
-            dns,
+            dns: Vec::new(),
+            dns_servers: Vec::new(),
             connections: Vec::new(),
             queries: Vec::new(),
             next_port: rand::random_range(FIRST_PORT..=u16::MAX),
@@ -135,9 +141,21 @@ impl Engine {
     fn apply_network(&mut self) {
         let network = self.network.read().unwrap();
         set_addresses(&mut self.interface, &network);
-        self.sockets
-            .get_mut::<dns::Socket>(self.dns)
-            .update_servers(&dns_servers(&network));
+        let servers = dns_servers(&network);
+        // The same servers will still answer the open questions, which are sent again.
+        if servers == self.dns_servers {
+            return;
+        }
+        // The dropped replies tell those who asked.
+        self.queries.clear();
+        for socket in self.dns.drain(..) {
+            self.sockets.remove(socket);
+        }
+        self.dns_servers.clone_from(&servers);
+        for server in servers {
+            let socket = dns::Socket::new(&[server], Vec::new());
+            self.dns.push(self.sockets.add(socket));
+        }
     }
 
     /// Runs until the task is aborted.
@@ -207,11 +225,22 @@ impl Engine {
     fn handle(&mut self, command: Command) {
         match command {
             Command::Connect(addr, reply) => self.connect(addr, reply),
-            Command::Resolve(name, kind, reply) => {
-                let socket = self.sockets.get_mut::<dns::Socket>(self.dns);
+            Command::Resolve(name, kind, server, reply) => {
                 // On an error the dropped reply tells the caller.
-                if let Ok(handle) = socket.start_query(self.interface.context(), &name, kind) {
-                    self.queries.push(Query { handle, reply });
+                let Some(&socket) = self.dns.get(server) else {
+                    return;
+                };
+                let query = self.sockets.get_mut::<dns::Socket>(socket).start_query(
+                    self.interface.context(),
+                    &name,
+                    kind,
+                );
+                if let Ok(handle) = query {
+                    self.queries.push(Query {
+                        socket,
+                        handle,
+                        reply,
+                    });
                 }
             }
             Command::Rebind => self.link.rebind(),
@@ -275,9 +304,9 @@ impl Engine {
     }
 
     fn finish_queries(&mut self) {
-        let socket = self.sockets.get_mut::<dns::Socket>(self.dns);
         let mut waiting = Vec::new();
         for query in self.queries.drain(..) {
+            let socket = self.sockets.get_mut::<dns::Socket>(query.socket);
             match socket.get_query_result(query.handle) {
                 Ok(addrs) => {
                     let _ = query

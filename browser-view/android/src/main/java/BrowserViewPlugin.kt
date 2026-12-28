@@ -28,6 +28,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnLayout
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
@@ -363,6 +364,7 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
+        keepPagesForGoingBack(view.settings)
         if (startScript.isNotEmpty() && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
             WebViewCompat.addDocumentStartJavaScript(view, startScript, setOf("*"))
         }
@@ -375,6 +377,13 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
             it.onBackPressedDispatcher.addCallback(it, backCallback)
         }
         return view
+    }
+
+    /** Going back then shows the page as it was, without loading it again. Off by default in a WebView. */
+    private fun keepPagesForGoingBack(settings: WebSettings) {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.BACK_FORWARD_CACHE)) {
+            WebSettingsCompat.setBackForwardCacheEnabled(settings, true)
+        }
     }
 
     private inner class PageClient : WebViewClient() {
@@ -415,8 +424,11 @@ class BrowserViewPlugin(first: Activity) : Plugin(first) {
 
         override fun onPageFinished(view: WebView, url: String) = inject(view)
 
-        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            // Going back to a page that was kept does not start it again.
+            address = url
             updateBackCallback()
+        }
 
         @TargetApi(Build.VERSION_CODES.O)
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) =

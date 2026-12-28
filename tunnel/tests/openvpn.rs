@@ -8,8 +8,10 @@ use common::{carry_traffic, dial, request};
 use lean_browser_core::openvpn::UnrelatedServers;
 use lean_browser_core::{Login, VpnManager, VpnProfile};
 use lean_browser_tunnel::Tunnel;
+use std::net::SocketAddr;
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
@@ -215,6 +217,78 @@ async fn copes_with_lost_packets() {
         let data = timeout(Duration::from_secs(10), data).await.unwrap();
         assert_eq!(data.len(), 200_000);
     }
+}
+
+/// Passes packets on after `delay`, as if the server were far away. Returns its port.
+async fn far_away(server: u16, delay: Duration) -> u16 {
+    let relay = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let port = relay.local_addr().unwrap().port();
+    let (queue, mut waiting) = tokio::sync::mpsc::unbounded_channel::<(Instant, Vec<u8>, _)>();
+    let sender = relay.clone();
+    tokio::spawn(async move {
+        while let Some((due, packet, to)) = waiting.recv().await {
+            tokio::time::sleep_until(due.into()).await;
+            let _ = sender.send_to(&packet, to).await;
+        }
+    });
+    tokio::spawn(async move {
+        let server = SocketAddr::from(([127, 0, 0, 1], server));
+        let mut client = server;
+        let mut buffer = [0; 2000];
+        loop {
+            let Ok((length, from)) = relay.recv_from(&mut buffer).await else {
+                continue;
+            };
+            let to = if from == server { client } else { server };
+            if from != server {
+                client = from;
+            }
+            let _ = queue.send((Instant::now() + delay, buffer[..length].to_vec(), to));
+        }
+    });
+    port
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn loses_little_time_on_a_far_server() {
+    let Some(server) = start_server("crypt", 21016).await else {
+        return;
+    };
+    let round_trip = Duration::from_millis(200);
+    let port = far_away(21016, round_trip / 2).await;
+    let config = server
+        .config
+        .replace("127.0.0.1 21016", &format!("127.0.0.1 {port}"));
+    let tunnel = connect(&config, None).await.unwrap();
+
+    let started = Instant::now();
+    dial(&tunnel, "lean.vpn").await.unwrap();
+    println!("first connection: {:?}", started.elapsed());
+    let started = Instant::now();
+    dial(&tunnel, "lean.vpn").await.unwrap();
+    let next = started.elapsed();
+    println!("next connection: {next:?}");
+
+    let started = Instant::now();
+    let data = request(&tunnel, "GET /bytes?n=20000000", b"").await;
+    println!("20 MB: {:?}", started.elapsed());
+    assert_eq!(data.len(), 20_000_000);
+    // The address of the site was known by then, so this only waited for the site.
+    assert!(next < round_trip * 7 / 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn asks_another_dns_server_when_one_is_silent() {
+    let Some(server) = start_server("crypt", 21017).await else {
+        return;
+    };
+    // Nobody has this address, and the one that the server names comes after it.
+    let config = format!("{}dhcp-option DNS 10.77.25.99\n", server.config);
+    let tunnel = connect(&config, None).await.unwrap();
+    let started = Instant::now();
+    dial(&tunnel, "lean.vpn").await.unwrap();
+    println!("with a silent DNS server: {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(3));
 }
 
 #[tokio::test(flavor = "multi_thread")]

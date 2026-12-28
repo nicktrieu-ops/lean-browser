@@ -38,7 +38,7 @@ pub async fn show(
         return set_bounds(app, bounds, true).await;
     }
     #[cfg(target_os = "ios")]
-    let start_js = [crate::shield::NOTE_FAILED, crate::shield::YOUTUBE].join("\n");
+    let start_js = [crate::shield::NOTE_FAILED, crate::shield::YOUTUBE, crate::PRECONNECT].join("\n");
     #[cfg(target_os = "android")]
     let start_js = crate::shield::YOUTUBE;
     app.browser_view()
