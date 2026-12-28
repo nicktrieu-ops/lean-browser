@@ -10,9 +10,19 @@ with the `gh secret set` commands here, which read them from a file or ask for t
 
 ## Mac
 
-1. Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/), which costs $99 a year. If you join as a person,
-   everyone sees your legal name as the maker. As an organization, they see its name. Apple only takes VPN apps for its
-   App Store from organizations.
+1. Join the [Apple Developer Program](https://developer.apple.com/programs/enroll/), which costs $99 a year. Choose the
+   kind of account before you pay:
+
+   | | Individual | Organization |
+   | --- | --- | --- |
+   | Signs the Mac app | Yes | Yes |
+   | LeanBrowser with its VPN in the iPhone App Store | No, [rule 5.4](https://developer.apple.com/app-store/review/guidelines/#vpn-apps) takes VPN apps only from organizations | Yes, but the same rule also asks for Apple's own VPN interface, which the app does not use yet |
+   | The name that people see | Your legal name | The organization's |
+   | [What Apple asks for](https://developer.apple.com/help/account/membership/program-enrollment) | An Apple Account with two-factor authentication | A registered legal entity (not a sole proprietorship or a trade name), a D-U-N-S number, and a website and email address on its own domain |
+
+   An individual account can
+   [become an organization's later](https://developer.apple.com/help/account/membership/updating-your-account-information),
+   on request, once there is a company with a D-U-N-S number.
 2. On your Mac, open Keychain Access > Certificate Assistant > Request a Certificate From a Certificate Authority. Enter
    your email address, choose "Saved to disk", and save the file.
 3. At [Certificates](https://developer.apple.com/account/resources/certificates/add), choose **Developer ID Application**,
