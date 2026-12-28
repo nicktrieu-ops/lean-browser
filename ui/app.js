@@ -548,6 +548,7 @@
       setLoading(tab, false);
       if (tab === currentTab()) {
         refreshAdBlockUI();
+        updateKey();
         // Many ads load a little after the page.
         setTimeout(refreshAdBlockUI, 6000);
       }
@@ -578,6 +579,7 @@
     els.bookmarkBtn.textContent = isBookmarked(tab) ? "★" : "☆";
     els.bookmarkBtn.title = isBookmarked(tab) ? "Remove bookmark" : "Bookmark";
     els.security.classList.toggle("hidden", !/^https?:/.test(tab.url));
+    $("key-btn")?.classList.toggle("hidden", !/^https?:/.test(tab.url));
     els.security.classList.toggle("insecure", tab.url.startsWith("http:"));
     els.security.title = tab.url.startsWith("http:") ? "Not encrypted" : "Encrypted connection";
   }
@@ -588,6 +590,7 @@
     loadPending = false;
     showViewError("");
     updateMediaDot();
+    updateKey();
     closeSuggestions();
     closeFind();
 
@@ -665,12 +668,13 @@
     "download-panel",
     "vpn-panel",
     "bookmarks-panel",
+    "passwords-panel",
     "history-panel",
     "settings-panel",
   ];
 
   function hasOverlayOpen() {
-    const anyPanel = PANEL_IDS.some((pid) => !$(pid)?.classList.contains("hidden"));
+    const anyPanel = PANEL_IDS.some((pid) => $(pid)?.classList.contains("hidden") === false);
     const paletteOpen = !els.paletteBackdrop?.classList.contains("hidden");
     return anyPanel || paletteOpen;
   }
@@ -733,6 +737,7 @@
   function togglePanel(id, forceOpen = null) {
     for (const pid of PANEL_IDS) {
       const el = $(pid);
+      if (!el) continue; // Phones have no passwords panel.
       if (pid === id) {
         if (forceOpen === true) el.classList.remove("hidden");
         else if (forceOpen === false) el.classList.add("hidden");
@@ -746,6 +751,7 @@
     if (id === "vpn-panel") refreshVpnStatus();
     if (id === "shield-panel") refreshAdBlockUI();
     if (id === "download-panel") showDownloadFolder();
+    if (id === "passwords-panel" && !$(id).classList.contains("hidden")) renderPasswords().catch(() => {});
   }
 
   async function refreshAdBlockUI() {
@@ -824,18 +830,121 @@
     return imported(await call("import_bookmarks", { found }));
   }
 
-  /** Says on the new tab page that there is a newer version. The app never installs one by itself. */
+  /** Says on the new tab page that there is a newer version, and installs it when asked to. */
   async function checkUpdate() {
     if (/iPhone|iPad/.test(navigator.userAgent)) return;
     const update = await call("check_update");
     if (!update || localStorage.getItem("skipped-version") === update.version) return;
     $("update-text").textContent = `LeanBrowser ${update.version} is out.`;
     $("update-note").classList.remove("hidden");
-    $("update-btn").onclick = () => navigate(update.url);
+    $("update-btn").textContent = update.installs ? "Update" : "Download";
+    $("update-btn").onclick = async () => {
+      if (!update.installs) return navigate(update.url);
+      $("update-btn").disabled = true;
+      $("update-text").textContent = `Installing LeanBrowser ${update.version}. It opens again when it is ready.`;
+      try {
+        await call("install_update");
+      } catch (err) {
+        $("update-text").textContent = `The update did not work: ${err}`;
+        $("update-btn").textContent = "Download";
+        $("update-btn").onclick = () => navigate(update.url);
+        $("update-btn").disabled = false;
+      }
+    };
     $("update-close-btn").onclick = () => {
       localStorage.setItem("skipped-version", update.version);
       $("update-note").classList.add("hidden");
     };
+  }
+
+  /** Offers to report an error that the app had. The person sees the report before anyone else does. */
+  async function offerCrashReport() {
+    const text = await call("take_crash");
+    if (!text) return;
+    const close = () => $("crash-note").classList.add("hidden");
+    $("crash-note").classList.remove("hidden");
+    $("crash-close-btn").onclick = close;
+    $("crash-btn").onclick = () => {
+      close();
+      const report = new URLSearchParams({ title: "Problem in LeanBrowser", body: `\`\`\`\n${text}\n\`\`\`\n\nWhat I was doing: ` });
+      navigate(`https://github.com/nicktrieu-ops/lean-browser/issues/new?${report}`);
+    };
+  }
+
+  /** Opens the links that other apps sent, never in a private tab. */
+  async function openLinks() {
+    for (const url of (await call("take_links")) || []) {
+      if (activeWorkspace === "private") switchWorkspace(usualWorkspace);
+      togglePanel(null);
+      if (currentTab().url !== "about:blank") createTab("about:blank");
+      await navigate(url);
+    }
+  }
+
+  async function makeDefaultBrowser() {
+    const say = (text) => ($("default-browser-feedback").textContent = text);
+    try {
+      say(await call("make_default_browser"));
+    } catch (err) {
+      say(String(err));
+    }
+  }
+
+  /** Lights the key on pages that ask for a password. */
+  async function updateKey() {
+    if (isPhone) return;
+    const tab = currentTab();
+    const page = await call("page_logins").catch(() => null);
+    if (tab === currentTab()) $("key-btn").classList.toggle("active", !!page?.asks);
+  }
+
+  function passwordRow(login, text, remove) {
+    const row = document.createElement("div");
+    row.className = "list-item pw-row";
+    row.innerHTML = `<span class="url"></span><button class="secondary-btn small"></button>`;
+    row.querySelector(".url").textContent = text;
+    const button = row.querySelector("button");
+    button.textContent = remove ? "Delete" : "Fill in";
+    button.setAttribute("aria-label", `${button.textContent} the password of ${login.user || "this site"} for ${login.site}`);
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await call(remove ? "remove_login" : "fill_login", { login });
+        if (remove) renderPasswords(`Deleted the password for ${login.site}.`);
+        else togglePanel(null);
+      } catch (err) {
+        $("pw-feedback").textContent = String(err);
+        button.disabled = false;
+      }
+    });
+    return row;
+  }
+
+  async function renderPasswords(message = "") {
+    const [page, all] = await Promise.all([call("page_logins"), call("list_logins")]);
+    $("pw-site").textContent = page ? page.site.replace(/^https:\/\//, "") : "No page is open";
+    $("pw-page-list").replaceChildren(
+      ...(page?.asks ? page.saved : []).map((user) => passwordRow({ site: page.site, user }, user || "No user name"))
+    );
+    const typed = page && page.typed !== null;
+    $("pw-save-btn").classList.toggle("hidden", !typed);
+    $("pw-save-btn").textContent = page?.typed ? `Save the password of ${page.typed}` : "Save this password";
+    $("pw-save-btn").onclick = async () => {
+      $("pw-save-btn").disabled = true;
+      try {
+        await call("save_login", { site: page.site });
+        renderPasswords("Saved. You can sign in now.");
+      } catch (err) {
+        $("pw-feedback").textContent = String(err);
+      }
+      $("pw-save-btn").disabled = false;
+    };
+    $("pw-feedback").textContent = message ||
+      (!typed && page ? "To save a password, type it in the page and press the key before you sign in." : "");
+    $("pw-list").replaceChildren(
+      ...all.map((login) => passwordRow(login, `${login.site.replace(/^https:\/\//, "")}  ${login.user}`, true))
+    );
+    if (!all.length) $("pw-list").innerHTML = `<div class="empty-msg">No saved passwords yet.</div>`;
   }
 
   async function renderHistory() {
@@ -1629,6 +1738,7 @@
   });
   $("end-private-btn").addEventListener("click", endPrivate);
   $("clear-data-btn").addEventListener("click", clearBrowsingData);
+  $("default-browser-btn")?.addEventListener("click", makeDefaultBrowser);
   $("privacy-btn").addEventListener("click", () => {
     togglePanel(null);
     createTab(PRIVACY_URL);
@@ -1756,6 +1866,9 @@
   }
 
   els.bookmarkBtn.addEventListener("click", toggleBookmark);
+  for (const button of [$("key-btn"), $("settings-passwords-btn")]) {
+    button?.addEventListener("click", () => togglePanel("passwords-panel"));
+  }
 
   els.bmBarToggle.addEventListener("click", () => showBookmarksBar(false));
   els.settingsBmToggle.addEventListener("change", (e) => showBookmarksBar(e.target.checked));
@@ -1877,6 +1990,7 @@
   if (isTauri) {
     window.__TAURI__.event.listen("page", (e) => onPageEvent(e.payload));
     window.__TAURI__.event.listen("shortcut", (e) => runShortcut(e.payload));
+    window.__TAURI__.event.listen("links", () => openLinks());
   }
   setInterval(showNextAd, AD_CHANGE_MS);
   if (isTauri) setInterval(() => followPage().catch(() => {}), 500);
@@ -1933,10 +2047,13 @@
   loadAds().catch(() => {});
   checkUpdate().catch(() => {}); // Without the internet, it asks again at the next start.
   loadBanner().catch(() => {}); // Fails on computers, which have none.
-  call("startup").then(({ url, private: inPrivate }) => {
+  offerCrashReport().catch(() => {});
+  call("startup").then(async ({ url, private: inPrivate }) => {
     if (inPrivate) openPrivateTab();
-    if (!url) return;
-    if (currentTab().url !== "about:blank") createTab("about:blank");
-    navigate(url);
+    if (url) {
+      if (currentTab().url !== "about:blank") createTab("about:blank");
+      await navigate(url);
+    }
+    if (!isPhone) await openLinks(); // A Mac sends the link that started the app this way.
   });
 })();

@@ -87,7 +87,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb imagemagick xdotool openbox
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb imagemagick xdotool openbox gnome-keyring
 
       # Only for releases. docs/signing.md says what they are and how to make them. Without
       # them the apps build as before: they work, but Macs and Windows warn about them or block them,
@@ -186,6 +186,14 @@ jobs:
       - name: Use tabs, links, shortcuts and suggestions
         if: matrix.smoke && runner.os == 'Linux'
         run: TABS_SHOTS=. xvfb-run -a -s "-screen 0 1400x900x24" node tests/tabs.mjs "$OUT/lean-browser"
+
+      - name: Open links from other apps
+        if: matrix.smoke && runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a node tests/links.mjs "$OUT/lean-browser"
+
+      - name: Save a password and fill it in
+        if: matrix.smoke && runner.os == 'Linux'
+        run: PASSWORDS_SHOTS=. dbus-run-session -- xvfb-run -a -s "-screen 0 1400x900x24" node tests/passwords.mjs "$OUT/lean-browser"
 
       - name: Keep ads out of a page
         if: matrix.smoke && runner.os == 'Linux'

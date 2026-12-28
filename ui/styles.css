@@ -1052,3 +1052,6 @@ kbd {
   .bookmarks-bar, .ad-strip, .status-bar { display: none; }
   .sidebar { overflow-y: auto; scrollbar-width: none; justify-content: flex-start; }
 }
+
+/* Passwords */
+.pw-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: default; }

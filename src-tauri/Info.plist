@@ -7,6 +7,21 @@
   <string>Sites that you allow can use the camera, for example for video calls.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Sites that you allow can use the microphone, for example for calls and voice search.</string>
+  <!-- Lists the app among the browsers in System Settings. -->
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>Web site</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>http</string>
+        <string>https</string>
+      </array>
+    </dict>
+  </array>
   <!-- A browser has to open http:// sites, which Apple blocks in apps by default. -->
   <key>NSAppTransportSecurity</key>
   <dict>
