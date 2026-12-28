@@ -29,7 +29,7 @@ struct NavigateArgs<'a> {
     url: &'a str,
     /// JavaScript to run in every page, empty for none.
     script: &'a str,
-    /// The same, before anything of the page runs. Only on iOS.
+    /// The same, before anything of the page runs, also in the frames of a page.
     start_script: &'a str,
     #[serde(flatten)]
     bounds: Bounds,
@@ -55,13 +55,23 @@ struct UseFiltersArgs<'a> {
     names: &'a [&'a str],
 }
 
-#[cfg(target_os = "ios")]
 #[derive(Serialize)]
-struct FailedArgs<'a> {
+struct AskArgs<'a> {
     script: &'a str,
 }
 
-#[cfg(target_os = "ios")]
+#[derive(Serialize)]
+struct SaveVideoArgs<'a> {
+    video: &'a std::path::Path,
+    audio: Option<&'a std::path::Path>,
+    name: &'a str,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Place {
+    place: String,
+}
+
 #[derive(Deserialize)]
 struct Json {
     json: String,
@@ -145,13 +155,31 @@ impl<R: Runtime> BrowserView<R> {
     }
 
     /// The JSON of what a script returns in the page.
-    #[cfg(target_os = "ios")]
-    pub async fn failed(&self, script: &str) -> Option<String> {
+    pub async fn ask(&self, script: &str) -> Option<String> {
         self.0
-            .run_mobile_plugin_async::<Json>("failed", FailedArgs { script })
+            .run_mobile_plugin_async::<Json>("ask", AskArgs { script })
             .await
             .ok()
             .map(|answer| answer.json)
+    }
+
+    /// Puts a video where the user finds it: in the gallery on Android, in the Files app on iOS.
+    /// `audio` is its sound, if that is apart. Returns the place for `open_video`.
+    pub async fn save_video(
+        &self,
+        video: &std::path::Path,
+        audio: Option<&std::path::Path>,
+        name: &str,
+    ) -> Result<String, String> {
+        self.0
+            .run_mobile_plugin_async::<Place>("saveVideo", SaveVideoArgs { video, audio, name })
+            .await
+            .map(|saved| saved.place)
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn open_video(&self, place: String) -> Result<(), String> {
+        self.run("openVideo", Place { place }).await
     }
 
     pub async fn hide(&self) -> Result<(), String> {

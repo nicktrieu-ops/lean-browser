@@ -85,6 +85,9 @@ pub struct PageVideo {
     pub media: Vec<String>,
     /// The video that is showing is copy-protected.
     pub protected: bool,
+    /// How the browser calls itself, since some sites only give the video to the same one.
+    #[serde(default)]
+    pub agent: String,
 }
 
 /// Runs in the page and returns a `PageVideo`. The video that is playing, or else the biggest one,
@@ -100,11 +103,11 @@ pub const PAGE_SCAN: &str = r#"(() => {
   const lists = performance.getEntriesByType("resource").map((e) => e.name)
     .filter((u) => /\.(m3u8|mpd)([?#]|$)/i.test(u));
   const media = [...new Set([...direct, ...(video ? lists : [])])].filter((u) => /^https?:/i.test(u));
-  return { url: location.href, title: document.title, media: media.slice(0, 3), protected: !!(video && (video.mediaKeys || video.webkitKeys)) };
+  return { url: location.href, title: document.title, media: media.slice(0, 3), protected: !!(video && (video.mediaKeys || video.webkitKeys)), agent: navigator.userAgent };
 })()"#;
 
 pub const PROTECTED: &str = "This video is copy-protected, so it can't be saved.";
-const NO_VIDEO: &str = "No video that can be saved was found on this page.";
+pub const NO_VIDEO: &str = "No video that can be saved was found on this page.";
 
 /// One way to get the video. They are tried in order until one works.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +170,13 @@ fn is_on_site(url: &str, site: &str) -> bool {
     let (site_host, site_path) = site.split_once('/').unwrap_or((site, ""));
     let same_host = host.strip_suffix(site_host).is_some_and(|sub| sub.is_empty() || sub.ends_with('.'));
     same_host && path.starts_with(site_path)
+}
+
+/// Whether an address belongs to YouTube, whose rules and those of the app stores don't let phone apps
+/// save its videos.
+pub fn is_youtube(url: &str) -> bool {
+    let url = url.to_ascii_lowercase();
+    ["youtube.com/", "youtu.be/", "youtube-nocookie.com/", "googlevideo.com/"].iter().any(|site| is_on_site(&url, site))
 }
 
 /// The home page, a channel or search results: yt-dlp would pick some video from the list.
@@ -306,7 +316,7 @@ impl DownloadManager {
             DownloadQuality::AudioOnly => "ba/b",
         };
         let name = match &attempt.page {
-            Some((_, title)) if !title.trim().is_empty() => file_name(title),
+            Some((_, title)) if !title.trim().is_empty() => file_name(title).replace('%', "%%"),
             _ => "%(title).120B".to_string(),
         };
 
@@ -366,8 +376,8 @@ impl DownloadManager {
     }
 }
 
-/// A page title as the start of a file name in a yt-dlp template.
-fn file_name(title: &str) -> String {
+/// A page title as the start of a file name.
+pub fn file_name(title: &str) -> String {
     let clean: String = title
         .chars()
         .map(|c| if c.is_control() || r#"/\:*?"<>|"#.contains(c) { ' ' } else { c })
@@ -378,7 +388,7 @@ fn file_name(title: &str) -> String {
         end -= 1;
     }
     let name = words[..end].trim_matches(['.', ' ']);
-    if name.is_empty() { "Video".into() } else { name.replace('%', "%%") }
+    if name.is_empty() { "Video".into() } else { name.into() }
 }
 
 #[cfg(test)]
@@ -446,6 +456,16 @@ mod tests {
         }
         for video in ["https://www.youtube.com/watch?v=a", "https://www.youtube.com/shorts/a", "https://notyoutube.com/"] {
             assert!(attempts_for_page(&page(video)).is_ok(), "{video}");
+        }
+    }
+
+    #[test]
+    fn knows_youtube() {
+        for url in ["https://m.youtube.com/watch?v=1", "https://YOUTU.BE/1", "https://r4---sn.googlevideo.com/videoplayback"] {
+            assert!(is_youtube(url), "{url}");
+        }
+        for url in ["https://notyoutube.com/watch", "https://example.com/youtube.com/"] {
+            assert!(!is_youtube(url), "{url}");
         }
     }
 

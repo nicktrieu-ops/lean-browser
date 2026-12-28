@@ -2196,10 +2196,13 @@ dependencies = [
 name = "lean-browser-downloads"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "cbc",
  "flate2",
  "lean-browser-core",
  "sha2",
  "ureq",
+ "url",
  "zip",
 ]
 

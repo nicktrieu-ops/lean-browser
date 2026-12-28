@@ -31,8 +31,8 @@ const HEAD_START_OF_CHOSEN: Duration = Duration::from_secs(4);
 /// After this many without success, the rest follow faster.
 const PATIENT_TRIES: usize = 8;
 const SHORT_HEAD_START: Duration = Duration::from_millis(500);
-/// Counted as the speed of a server that has none in the list, in bits per second.
-const UNKNOWN_SPEED: u64 = 1_000_000;
+/// Counted as the speed for each person on a server that has none in the list, in bits per second.
+const UNKNOWN_SPEED: u64 = 20_000;
 
 type Connecting = Pin<Box<dyn Future<Output = Result<Session, String>> + Send>>;
 
@@ -215,7 +215,7 @@ async fn try_servers(
 
 /// The order in which to try unrelated servers: the chosen one, then the last one used, since a new
 /// one means a new address for the user, then the others at random. One that is twice as fast is
-/// twice as likely to come first.
+/// twice as likely to come first. The one to avoid comes last.
 fn in_turn(remotes: &[Remote], servers: &UnrelatedServers, last: Option<&str>) -> Vec<Remote> {
     let mut order: Vec<_> = remotes
         .iter()
@@ -224,9 +224,11 @@ fn in_turn(remotes: &[Remote], servers: &UnrelatedServers, last: Option<&str>) -
             let speed = servers.speeds.get(i).copied().unwrap_or(0);
             // How long a wait at random takes that ends sooner the faster the server is.
             let wait = -(1.0 - rand::random::<f64>()).ln() / speed.max(UNKNOWN_SPEED) as f64;
+            let name = remote.to_string();
             let rank = match i {
                 0 if servers.prefer_first => 0,
-                _ if last == Some(remote.to_string().as_str()) => 1,
+                _ if last == Some(name.as_str()) => 1,
+                _ if servers.avoid.as_ref() == Some(&name) => 3,
                 _ => 2,
             };
             (rank, wait, remote)
@@ -306,10 +308,11 @@ mod tests {
             assert_eq!(order.len(), profile.remotes.len());
             *first.entry(order[0].clone()).or_insert(0) += 1;
         }
-        let total: u64 = list.servers().iter().map(|s| s.speed).sum();
-        for (server, remote) in list.servers().iter().zip(&profile.remotes) {
+        let speeds = &profile.unrelated_servers.as_ref().unwrap().speeds;
+        let total: u64 = speeds.iter().sum();
+        for (&speed, remote) in speeds.iter().zip(&profile.remotes) {
             let share = *first.get(&remote.to_string()).unwrap_or(&0) as f64 / users as f64;
-            let fair = server.speed as f64 / total as f64;
+            let fair = speed as f64 / total as f64;
             assert!((share - fair).abs() < 0.03, "{remote}: {share}, not {fair}");
         }
     }
@@ -327,5 +330,19 @@ mod tests {
             let order = order(&chosen, Some(&last));
             assert_eq!(order[..2], [chosen.remotes[0].to_string(), last.clone()]);
         }
+    }
+
+    #[test]
+    fn leaves_the_server_to_avoid_for_the_end() {
+        let mut best = ServerList::default().profile(BEST).unwrap();
+        let used = best.remotes[0].to_string();
+        best.unrelated_servers.as_mut().unwrap().avoid = Some(used.clone());
+        for _ in 0..50 {
+            let order = order(&best, None);
+            assert_eq!(order.len(), best.remotes.len());
+            assert_eq!(order.last(), Some(&used));
+        }
+        // Once connected to it all the same, a lost connection goes back to it like to any other.
+        assert_eq!(order(&best, Some(&used))[0], used);
     }
 }

@@ -161,6 +161,14 @@
         </div>
         <!-- Minimal New Tab Page -->
         <section class="new-tab-page" id="new-tab-page">
+          <!-- A newer version of the app -->
+          <aside class="update-note hidden" id="update-note" role="status">
+            <span id="update-text"></span>
+            <button class="primary-btn small" id="update-btn">Download</button>
+            <button class="icon-btn tiny" id="update-close-btn" aria-label="Not now">
+              <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </aside>
           <div class="ntp-inner">
             <div class="ntp-wordmark">LeanBrowser</div>
 
@@ -234,11 +242,10 @@
               <span class="reader-badge">Reader Mode</span>
               <button class="secondary-btn small" id="reader-close-btn">Done</button>
             </div>
-            <h1 id="reader-title">Clean Reading View</h1>
-            <p class="reader-meta" id="reader-meta">Distraction-free view with ads and clutter removed.</p>
+            <h1 id="reader-title"></h1>
+            <p class="reader-meta" id="reader-meta"></p>
             <hr />
-            <p>Open any article URL to read without popups, banners, or tracking scripts.</p>
-            <p class="reader-url-line"><code id="reader-url">about:blank</code></p>
+            <div id="reader-text"></div>
           </div>
         </article>
 
@@ -299,12 +306,12 @@
               <option value="P1080" selected>1080p</option>
               <option value="P720">720p</option>
               <option value="P480">480p</option>
-              <option value="AudioOnly">Only the sound (MP3)</option>
+              <option value="AudioOnly" class="computers-only">Only the sound (MP3)</option>
             </select>
             <div class="field-label">Save to</div>
             <div class="folder-row">
               <span class="folder-path" id="download-folder">You choose it at the first download</span>
-              <button class="secondary-btn" id="download-folder-btn">Change</button>
+              <button class="secondary-btn computers-only" id="download-folder-btn">Change</button>
             </div>
             <label class="field-label" for="video-url-input">Or paste a link</label>
             <div class="folder-row">
@@ -335,6 +342,7 @@
             </div>
             <button class="primary-btn small" id="vpn-toggle-btn">Connect</button>
           </div>
+          <button class="secondary-btn full hidden" id="vpn-another-btn">Try another server</button>
           <p class="hint" id="vpn-feedback" role="status"></p>
           <div class="panel-section">
             <label class="field-label" for="vpn-profile-select">Server</label>
@@ -370,6 +378,13 @@
             <button class="icon-btn tiny" data-close="bookmarks-panel" aria-label="Close">
               <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
+          </div>
+          <div class="panel-section">
+            <button class="secondary-btn full computers-only" id="bm-browsers-btn">Import from my other browsers</button>
+            <button class="secondary-btn full" id="bm-file-btn">Import a bookmarks file</button>
+            <button class="secondary-btn full computers-only" id="bm-export-btn">Save my bookmarks as a file</button>
+            <input id="bm-file" type="file" accept=".html,.htm,text/html" hidden />
+            <p class="hint" id="bm-feedback" role="status"></p>
           </div>
           <div id="bookmarks-panel-list" class="list-stack"></div>
         </aside>
@@ -412,7 +427,8 @@
             <span>Ad privacy</span>
             <button class="secondary-btn small" id="ad-privacy-btn">Change</button>
           </div>
-          <div class="panel-section">
+          <button class="secondary-btn full phones-only" id="settings-reader-btn">Read this page without the clutter</button>
+          <div class="panel-section computers-only">
             <div class="field-label">Shortcuts</div>
             <div class="shortcut-row"><span>New tab</span><kbd>⌘ T</kbd></div>
             <div class="shortcut-row"><span>Close tab</span><kbd>⌘ W</kbd></div>

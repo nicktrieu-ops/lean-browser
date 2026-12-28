@@ -112,9 +112,11 @@ pub struct UnrelatedServers {
     pub site: String,
     /// Start with the first server, and give it a real chance before the others are tried as well.
     pub prefer_first: bool,
-    /// Of each server, in bits per second. The faster ones are more likely to be tried early, but
-    /// not always the same ones, so that the users spread across them.
+    /// What one person can expect of each server, in bits per second. The faster ones are more likely
+    /// to be tried early, but not always the same ones, so that the users spread across them.
     pub speeds: Vec<u64>,
+    /// The `host:port` to try only when all others fail: the user asked for another server.
+    pub avoid: Option<String>,
     /// What to say when none of them works.
     pub none_works: String,
 }
