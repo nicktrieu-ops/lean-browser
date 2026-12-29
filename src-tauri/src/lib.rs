@@ -152,6 +152,13 @@ async fn native_reload(app: AppHandle) -> Result<(), String> {
     page_view::reload(&app).await
 }
 
+/// Ends the sound of the page that Home leaves behind.
+#[tauri::command]
+async fn native_pause(app: AppHandle) {
+    let pause = "document.querySelectorAll('video, audio').forEach((m) => m.pause())";
+    page_view::ask(&app, pause).await;
+}
+
 #[cfg(desktop)]
 #[tauri::command]
 async fn native_stop(app: AppHandle) -> Result<(), String> {
@@ -377,6 +384,7 @@ pub fn run() {
             native_back,
             native_forward,
             native_reload,
+            native_pause,
             #[cfg(desktop)]
             native_stop,
             #[cfg(desktop)]

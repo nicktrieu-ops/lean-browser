@@ -32,6 +32,7 @@ const page = (title, body = "") => `<!DOCTYPE html><title>${title}</title>
   const say = (what) => fetch("/say?" + new URLSearchParams({ page: document.title, what, load }));
   addEventListener("keydown", (e) => say("key " + e.key));
   addEventListener("pointerdown", () => say("click"));
+  addEventListener("resize", () => say("height " + innerHeight));
   say("loaded");
   setTimeout(() => window.open("/popup"), 300); // Without a click, so it must not open.
 </script>`;
@@ -171,6 +172,40 @@ async function test() {
   await isInFront("First page", "b");
   keys("ctrl+2");
   await isInFront("Second page", "c");
+
+  // The bar with Back, Forward, Reload and Home, first at the left of the address bar.
+  const win = execFileSync("xdotool", ["getactivewindow"]).toString().trim();
+  const point = (left, top) => x("mousemove", "--window", win, left, top);
+  const heights = () => said.filter((s) => s.page === "Second page" && s.what.startsWith("height")).length;
+  const drag = async (from, to) => {
+    const count = heights();
+    point(...from);
+    await wait(200);
+    x("mousedown", 1);
+    for (const part of [0.3, 0.6, 1]) {
+      point(...from.map((n, i) => Math.round(n + (to[i] - n) * part)));
+      await wait(150);
+    }
+    x("mouseup", 1);
+    await wait(500);
+    return heights() - count;
+  };
+  if (!(await drag([62, 60], [400, 300]))) finish("the buttons did not move to a row of their own, over the page");
+  shot("buttons-row");
+  if (!(await drag([62, 100], [90, 60]))) finish("the buttons did not move back to the address bar");
+  console.log("ok: the buttons move");
+  point(178, 60);
+  await wait(200);
+  x("click", 1);
+  await wait(700);
+  shot("home");
+  x("key", "g");
+  await wait(500);
+  if (heard("Second page", "key g").length) finish("the page still has the keyboard after Home");
+  point(88, 60);
+  await wait(200);
+  x("click", 1);
+  await isInFront("Second page", "h");
 
   keys("ctrl+f");
   await wait(400);
