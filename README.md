@@ -40,6 +40,8 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
 | Android 7+ | `.apk` | Opens a web page in the emulator, also through the VPN |
 | iOS, iPadOS 14+ | unsigned `.ipa` | Opens a web page in the simulator, also through the VPN |
 
+- **Signing:** [docs/signing.md](docs/signing.md) says how to end the warnings of macOS and Windows about the app. Until
+  then, on a Mac open the app once, and press Open Anyway in System Settings > Privacy & Security.
 - **iPhone and iPad:** Apple only lets signed apps run on a device, which needs an Apple Developer account.
 - **Android updates:** add the repository secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` so every
   release is signed with the same key. Without them a new version only installs after removing the old one.
@@ -53,7 +55,13 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
 - Except on Windows and Android, resting the pointer on a link to another site, or touching it, already connects to that
   site, so the page opens sooner. It asks the site for nothing until you click.
 - The address bar suggests your bookmarks and past pages. What you type goes to Google only when you search.
-- Files from pages go to your Downloads folder.
+- **Private tabs** (Ctrl+Shift+N, on a Mac ⌘⇧N) keep no history, and share cookies only with each other until the last one closes.
+  On Android they need an up-to-date Android System WebView.
+- **Clear browsing data** in Settings deletes the history and what sites have stored. Bookmarks stay.
+- Files from pages go to your Downloads folder, or on iPhones to the Files app. Phones ask first. On Android this needs the
+  VPN to be off, because Android's download service goes around it.
+- **Camera and microphone:** the app asks for each site, except on Linux, where sites do not get them.
+- On Windows, Microsoft's SmartScreen warns about dangerous pages and downloads.
 - The open tabs come back after the app closes or crashes. Each one loads once you choose it.
 - **Bookmarks** come over from Chrome, Edge, Brave, Vivaldi and Opera on the same computer with one button in the Bookmarks
   panel, and from any other browser through the `.html` file that it exports. They are copied once, not kept in sync.
@@ -203,6 +211,10 @@ The ad blocker is tested in the Linux app, against a page with ads of its own:
 ```bash
 xvfb-run -a node tests/shield.mjs src-tauri/target/release/lean-browser
 ```
+
+## Privacy
+
+[PRIVACY.md](PRIVACY.md) says what the app keeps and sends. Change it before a change to the app that makes it untrue.
 
 ## License
 

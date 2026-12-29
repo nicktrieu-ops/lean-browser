@@ -8,7 +8,7 @@
   --active: #2e2e34;
   --border: #2a2a30;
   --text: #ededf0;
-  --muted: #8b8b94;
+  --muted: #9c9ca6;
   --accent: #3b82f6;
   --accent-hover: #2563eb;
   --green: #22c55e;
@@ -24,7 +24,7 @@
   --active: #e2e4e9;
   --border: #e1e2e6;
   --text: #18181b;
-  --muted: #6b6b74;
+  --muted: #5e5e67;
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
   --green: #16a34a;
@@ -179,7 +179,7 @@ svg {
   min-width: 120px;
   max-width: 210px;
   height: 32px;
-  padding: 0 9px 0 11px;
+  padding: 0 9px 0 0;
   border-radius: 7px 7px 0 0;
   background: transparent;
   color: var(--muted);
@@ -187,6 +187,22 @@ svg {
   border-bottom: none;
   cursor: pointer;
   transition: background 0.1s, color 0.1s;
+}
+.tab-main {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 0 0 11px;
+  border: none;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 .tab:hover { background: var(--hover); color: var(--text); }
 .tab.active {
@@ -963,6 +979,21 @@ kbd {
 
 .hidden { display: none !important; }
 
+/* Private tabs look different everywhere, so that nobody mistakes them for the usual ones. */
+[data-private] { color-scheme: dark; --bg: #1b1230; --surface: #22173a; --chrome: #2b1d45; --hover: #3c2b5c; --active: #4b3871; --border: #49376c; --muted: #c3b8d8; --text: #f4f0fb; }
+[data-private] .ws-chip { background: #7c4dcc; color: #fff; }
+.private-note { display: none; max-width: 460px; margin: 0 auto 22px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.private-note h2 { color: var(--text); font-size: 16px; }
+.private-note p, .private-note button { margin-top: 8px; }
+[data-private] .private-note { display: block; }
+[data-private] .ntp-wordmark, [data-private] .speed-dial { display: none; }
+
+.tag { font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 5px; background: var(--hover); color: var(--muted); vertical-align: middle; }
+.vpn-risk { padding: 10px 12px; border: 1px solid #f59e0b; border-radius: 8px; font-size: 12px; line-height: 1.5; }
+.vpn-risk p { margin: 6px 0; }
+.vpn-risk button { margin-top: 6px; }
+.secondary-btn.armed { border-color: #ef4444; color: #ef4444; }
+
 /* Phones: the left rail becomes a bottom bar, and controls grow to finger size. */
 @media (max-width: 640px) {
   .speed-dial { grid-template-columns: repeat(3, 1fr); }
@@ -979,7 +1010,7 @@ kbd {
   }
   .sidebar-top, .sidebar-bottom { display: contents; }
   .sidebar .brand-sb, .sb-divider, #sb-theme { display: none; }
-  .sb-btn { width: 40px; height: 40px; }
+  .sb-btn { width: 40px; height: 40px; flex-shrink: 1; }
   .sb-btn svg { width: 19px; height: 19px; }
 
   .ws-chip, .kbd-btn, .omni-vpn, #reader-btn, #download-btn, .status-bar { display: none; }

@@ -27,6 +27,9 @@
         <button class="sb-btn ws-btn" data-workspace="media" title="Media" aria-label="Media workspace">
           <svg viewBox="0 0 24 24"><polygon points="7 5 19 12 7 19 7 5"/></svg>
         </button>
+        <button class="sb-btn ws-btn" id="sb-private" data-workspace="private" title="Private tabs" aria-label="Private tabs">
+          <svg viewBox="0 0 24 24"><path d="M4 10.5h16M7 10.5l1.2-5h7.6l1.2 5"/><circle cx="7.5" cy="16" r="3"/><circle cx="16.5" cy="16" r="3"/><path d="M10.5 15.5c1-.7 2-.7 3 0"/></svg>
+        </button>
       </div>
 
       <div class="sidebar-bottom">
@@ -56,9 +59,9 @@
     <!-- Main Browser Column -->
     <div class="browser-shell">
       <!-- Tab Strip -->
-      <header class="tab-bar" role="tablist" aria-label="Tabs">
+      <header class="tab-bar">
         <span class="ws-chip" id="ws-chip">Personal</span>
-        <div class="tabs-scroll" id="tabs-container"></div>
+        <div class="tabs-scroll" id="tabs-container" role="list" aria-label="Tabs"></div>
         <button class="icon-btn tab-add" id="new-tab-btn" title="New tab (⌘T)" aria-label="New tab">
           <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
         </button>
@@ -172,12 +175,19 @@
           <div class="ntp-inner">
             <div class="ntp-wordmark">LeanBrowser</div>
 
+            <div class="private-note">
+              <h2>Private tabs</h2>
+              <p>LeanBrowser forgets the pages, cookies and sign-ins of these tabs when you close the last one. Bookmarks and files that you save stay.</p>
+              <p>They do not hide you from the sites you visit, your internet provider or whoever runs your network.</p>
+              <button type="button" class="secondary-btn" id="end-private-btn">Close all private tabs</button>
+            </div>
+
             <form class="ntp-search" id="ntp-search-form" autocomplete="off">
               <span class="engine-chip">
                 <span class="engine-dot">G</span>
                 <span id="engine-name">Google</span>
               </span>
-              <input id="ntp-search-input" type="text" autocapitalize="off" autocorrect="off" enterkeyhint="go" placeholder="Search Google or enter URL" />
+              <input id="ntp-search-input" type="text" autocapitalize="off" autocorrect="off" enterkeyhint="go" placeholder="Search Google or enter URL" aria-label="Search or enter an address" />
               <button type="submit" class="search-go" aria-label="Search">
                 <svg viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
               </button>
@@ -263,7 +273,7 @@
               <div class="muted">EasyList and EasyPrivacy</div>
             </div>
             <label class="switch">
-              <input type="checkbox" id="adblock-toggle" checked />
+              <input type="checkbox" id="adblock-toggle" aria-label="Ad and tracker blocking" checked />
               <span class="slider"></span>
             </label>
           </div>
@@ -273,7 +283,7 @@
               <div class="muted">OneTrust, Cookiebot, Didomi</div>
             </div>
             <label class="switch">
-              <input type="checkbox" id="cookie-toggle" checked />
+              <input type="checkbox" id="cookie-toggle" aria-label="Block cookie popups" checked />
               <span class="slider"></span>
             </label>
           </div>
@@ -330,7 +340,7 @@
         <!-- VPN Panel -->
         <aside class="panel hidden" id="vpn-panel" aria-label="VPN panel">
           <div class="panel-header">
-            <h2>VPN</h2>
+            <h2>VPN <span class="tag">Experimental</span></h2>
             <button class="icon-btn tiny" data-close="vpn-panel" aria-label="Close">
               <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
@@ -341,6 +351,15 @@
               <div class="muted" id="vpn-sub-text">Sites see your own IP address</div>
             </div>
             <button class="primary-btn small" id="vpn-toggle-btn">Connect</button>
+          </div>
+          <div class="vpn-risk" id="vpn-risk" role="alertdialog" aria-labelledby="vpn-risk-title" aria-describedby="vpn-risk-text" hidden>
+            <div class="row-title" id="vpn-risk-title">Before you connect</div>
+            <div id="vpn-risk-text">
+              <p>Strangers run the free servers, and LeanBrowser does not check them. Whoever runs one can see which sites you visit and may keep records. They can also read and change pages that are not encrypted.</p>
+              <p>Don't use them for your bank or anything secret, or to stay anonymous. They can be slow or stop at any time.</p>
+            </div>
+            <button class="primary-btn full" id="vpn-risk-ok">I understand, connect</button>
+            <button class="secondary-btn full" id="vpn-risk-cancel">Cancel</button>
           </div>
           <button class="secondary-btn full hidden" id="vpn-another-btn">Try another server</button>
           <p class="hint" id="vpn-feedback" role="status"></p>
@@ -412,14 +431,14 @@
           <div class="panel-row">
             <span>Bookmarks bar</span>
             <label class="switch">
-              <input type="checkbox" id="settings-bm-toggle" checked />
+              <input type="checkbox" id="settings-bm-toggle" aria-label="Bookmarks bar" checked />
               <span class="slider"></span>
             </label>
           </div>
           <div class="panel-row">
             <span>Light appearance</span>
             <label class="switch">
-              <input type="checkbox" id="settings-theme-toggle" />
+              <input type="checkbox" id="settings-theme-toggle" aria-label="Light appearance" />
               <span class="slider"></span>
             </label>
           </div>
@@ -428,9 +447,16 @@
             <button class="secondary-btn small" id="ad-privacy-btn">Change</button>
           </div>
           <button class="secondary-btn full phones-only" id="settings-reader-btn">Read this page without the clutter</button>
+          <div class="panel-section">
+            <div class="field-label">Privacy</div>
+            <button class="secondary-btn full" id="clear-data-btn">Clear browsing data</button>
+            <p class="hint" id="clear-data-feedback" role="status">Deletes your history, cookies, and the data and cached files of all sites. You will be signed out of them. Bookmarks and downloads stay.</p>
+            <button class="secondary-btn full" id="privacy-btn">Privacy policy</button>
+          </div>
           <div class="panel-section computers-only">
             <div class="field-label">Shortcuts</div>
             <div class="shortcut-row"><span>New tab</span><kbd>⌘ T</kbd></div>
+            <div class="shortcut-row"><span>New private tab</span><kbd>⌘ ⇧ N</kbd></div>
             <div class="shortcut-row"><span>Close tab</span><kbd>⌘ W</kbd></div>
             <div class="shortcut-row"><span>Reopen closed tab</span><kbd>⌘ ⇧ T</kbd></div>
             <div class="shortcut-row"><span>Next tab</span><kbd>Ctrl Tab</kbd></div>
@@ -459,7 +485,7 @@
 
       <!-- Ultra-thin quiet status bar -->
       <footer class="status-bar">
-        <span id="status-msg">LeanBrowser v0.2.7</span>
+        <span id="status-msg">LeanBrowser v0.2.8</span>
         <span id="runtime-mode">Native</span>
       </footer>
     </div>

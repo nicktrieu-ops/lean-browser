@@ -67,6 +67,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                 true,
                 &[
                     &item("new-tab", "New Tab", "Cmd+T")?,
+                    &item("new-private-tab", "New Private Tab", "Cmd+Shift+N")?,
                     &item("reopen-tab", "Reopen Closed Tab", "Cmd+Shift+T")?,
                     &item("address", "Open Location…", "Cmd+L")?,
                     &item("commands", "Commands…", "Cmd+K")?,
@@ -131,6 +132,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 fn shortcut(ctrl: bool, shift: bool, alt: bool, key: &str) -> Option<String> {
     let name = match (ctrl, shift, alt, key) {
         (true, false, false, "t") => "new-tab",
+        (true, true, false, "n") => "new-private-tab",
         (true, true, false, "t") => "reopen-tab",
         (true, false, false, "w" | "f4") => "close-tab",
         (true, false, false, "l") => "address",
@@ -261,6 +263,7 @@ mod tests {
         let name = |ctrl, shift, alt, key| shortcut(ctrl, shift, alt, key);
         assert_eq!(name(true, false, false, "t").as_deref(), Some("new-tab"));
         assert_eq!(name(true, true, false, "t").as_deref(), Some("reopen-tab"));
+        assert_eq!(name(true, true, false, "n").as_deref(), Some("new-private-tab"));
         assert_eq!(name(true, false, false, "3").as_deref(), Some("tab-3"));
         assert_eq!(name(true, true, false, "+").as_deref(), Some("zoom-in"));
         // Plain typing and AltGr characters stay with the page.

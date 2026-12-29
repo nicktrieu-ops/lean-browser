@@ -80,6 +80,7 @@
       case "remove_bookmark":
         local.bookmarks = local.bookmarks.filter((b) => b.url !== args.url);
         return local.bookmarks;
+      case "clear_browsing_data":
       case "clear_history":
         local.history = [];
         return null;
@@ -104,13 +105,17 @@
   }
 
   // Opera-inspired Workspaces (each keeps its own tab list)
-  const workspaceLabels = { personal: "Personal", work: "Work", media: "Media" };
+  const workspaceLabels = { personal: "Personal", work: "Work", media: "Media", private: "Private" };
   const workspaces = {
     personal: { tabs: [], activeTabId: null },
     work: { tabs: [], activeTabId: null },
     media: { tabs: [], activeTabId: null },
+    // Nothing of these tabs is kept: no history, no cookies, and they do not come back.
+    private: { tabs: [], activeTabId: null },
   };
   let activeWorkspace = "personal";
+  /** The workspace to go back to from the private one. */
+  let usualWorkspace = "personal";
   let tabSeq = 1;
   const isPhone = /Android|iPhone|iPad/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
   let readerMode = false;
@@ -255,13 +260,14 @@
     saveTimer = setTimeout(() => {
       const spaces = {};
       for (const [name, { tabs, activeTabId }] of Object.entries(workspaces)) {
+        if (name === "private") continue;
         const kept = tabs.filter((t) => /^https?:/.test(t.url));
         spaces[name] = {
           tabs: kept.map(({ url, title }) => ({ url, title })),
           active: kept.findIndex((t) => t.id === activeTabId),
         };
       }
-      localStorage.setItem("tabs", JSON.stringify({ activeWorkspace, spaces }));
+      localStorage.setItem("tabs", JSON.stringify({ activeWorkspace: usualWorkspace, spaces }));
     }, 300);
   }
 
@@ -294,6 +300,26 @@
     focusAddress();
   }
 
+  const isPrivate = (tab) => workspaces.private.tabs.includes(tab);
+
+  function openPrivateTab() {
+    togglePanel(null);
+    const none = !workspaces.private.tabs.length;
+    if (activeWorkspace !== "private") switchWorkspace("private");
+    if (!none) createTab("about:blank");
+    focusAddress();
+  }
+
+  /** Goes back to the usual tabs, after which nothing is left of the private ones. */
+  function endPrivate() {
+    for (const { id } of workspaces.private.tabs.splice(0)) {
+      if (isTauri) page("close_tab", { tab: id }).catch(() => {});
+    }
+    if (isPhone && isTauri) page("end_private").catch(() => {});
+    if (activeWorkspace === "private") switchWorkspace(usualWorkspace);
+    setStatus("Private tabs closed");
+  }
+
   function selectTab(id) {
     const w = ws();
     if (w.activeTabId === id) return;
@@ -314,8 +340,9 @@
     const w = ws();
     const idx = w.tabs.findIndex((t) => t.id === id);
     if (idx === -1) return;
+    if (w === workspaces.private && w.tabs.length === 1) return endPrivate();
     const [tab] = w.tabs.splice(idx, 1);
-    if (tab.url !== "about:blank") closedTabs.push(tab.url);
+    if (tab.url !== "about:blank" && w !== workspaces.private) closedTabs.push(tab.url);
     if (isTauri) page("close_tab", { tab: id }).catch(() => {});
     if (w.tabs.length === 0) {
       createTab("about:blank");
@@ -339,9 +366,12 @@
   function switchWorkspace(name) {
     if (!workspaces[name]) return;
     activeWorkspace = name;
+    if (name !== "private") usualWorkspace = name;
+    document.documentElement.toggleAttribute("data-private", name === "private");
     els.wsChip.textContent = workspaceLabels[name];
     document.querySelectorAll(".ws-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.workspace === name);
+      b.setAttribute("aria-pressed", String(b.dataset.workspace === name));
     });
     if (ws().tabs.length === 0) {
       createTab("about:blank");
@@ -355,14 +385,19 @@
 
   function renderTabs() {
     const w = ws();
+    // The tabs are made anew, so the keyboard would lose its place.
+    const focused = els.tabs.contains(document.activeElement) ? document.activeElement : null;
+    const focusedTab = focused?.closest(".tab").dataset.tab;
     els.tabs.innerHTML = "";
     for (const tab of w.tabs) {
       const el = document.createElement("div");
       el.className = "tab" + (tab.id === w.activeTabId ? " active" : "") + (tab.loading ? " loading" : "");
       el.title = tab.title;
-      el.setAttribute("role", "tab");
-      el.setAttribute("aria-selected", tab.id === w.activeTabId ? "true" : "false");
-      el.innerHTML = `<span class="tab-dot"></span><span class="tab-title"></span><button class="tab-close" title="Close tab">✕</button>`;
+      el.dataset.tab = tab.id;
+      el.setAttribute("role", "listitem");
+      el.innerHTML = `<button class="tab-main"><span class="tab-dot"></span><span class="tab-title"></span></button><button class="tab-close" title="Close tab">✕</button>`;
+      if (tab.id === w.activeTabId) el.firstChild.setAttribute("aria-current", "true");
+      el.lastChild.setAttribute("aria-label", `Close ${tab.title}`);
       el.querySelector(".tab-title").textContent = tab.title;
       el.addEventListener("click", (e) => {
         if (e.target.classList.contains("tab-close")) {
@@ -373,6 +408,7 @@
       });
       el.addEventListener("auxclick", (e) => e.button === 1 && closeTab(tab.id));
       els.tabs.appendChild(el);
+      if (String(tab.id) === focusedTab) el.querySelector(`.${focused.className}`).focus();
       if (tab.id === w.activeTabId) el.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     els.reloadBtn.classList.toggle("loading", !!currentTab()?.loading);
@@ -397,7 +433,7 @@
     readerMode = false;
 
     // The app records pages once they are open, with their own title.
-    if (!isTauri) await call("record_history", { title: tab.title, url: resolved });
+    if (!isTauri && !isPrivate(tab)) await call("record_history", { title: tab.title, url: resolved });
     renderTabs();
     syncViewport();
     setStatus(`Opened ${tab.title}`);
@@ -436,7 +472,7 @@
   let opening = false;
 
   function recordVisit(tab) {
-    if (/^https?:/.test(tab.url)) call("record_history", { title: tab.title, url: tab.url });
+    if (/^https?:/.test(tab.url) && !isPrivate(tab)) call("record_history", { title: tab.title, url: tab.url });
   }
 
   /** Keeps the tab and the address bar on the page that links in the page have led to. */
@@ -588,7 +624,7 @@
           opening = true;
           if (load || !tab.started) setLoading(tab, !isPhone);
           tab.started = true;
-          page("show_tab", { tab: tab.id, url: tab.url, load, area: getViewportRect() }).then((before) => {
+          page("show_tab", { tab: tab.id, url: tab.url, load, private: isPrivate(tab), area: getViewportRect() }).then((before) => {
             if (tab.silent) showSilence(tab);
             if (during !== opened) return;
             addressBefore = before;
@@ -1066,7 +1102,16 @@
     }
   }
 
+  /** Says once who runs the free servers, before anything goes through one. */
+  function explainRisk(name) {
+    if (vpnStatus.profiles.includes(name) || localStorage.getItem("vpn-risk") === "accepted") return false;
+    $("vpn-risk").hidden = false;
+    $("vpn-risk-ok").focus();
+    return true;
+  }
+
   async function connectVpn(name) {
+    if (explainRisk(name)) return;
     const saved = vpnStatus.logins[name];
     if (saved !== undefined) {
       const username = els.vpnUsername.value.trim();
@@ -1263,6 +1308,7 @@
   // Command Palette (Ctrl/Cmd+K)
   const commands = [
     { label: "New Tab", hint: "Ctrl/⌘ T", run: () => openNewTab() },
+    { label: "New Private Tab", hint: "Ctrl/⌘ Shift N", run: () => openPrivateTab() },
     { label: "Reopen Closed Tab", hint: "Ctrl/⌘ Shift T", run: () => reopenTab() },
     { label: "Find on Page", hint: "Ctrl/⌘ F", run: () => openFind() },
     { label: "Toggle Reader Mode", hint: "Firefox-style", run: () => toggleReader() },
@@ -1277,6 +1323,10 @@
     { label: "Open Video Downloader", hint: "Downloads", run: () => togglePanel("download-panel", true) },
     { label: "Open Shields & Ad Blocker", hint: "Brave-style", run: () => togglePanel("shield-panel", true) },
     { label: "Open VPN", hint: "Built-in", run: () => togglePanel("vpn-panel", true) },
+    { label: "Clear Browsing Data", hint: "Settings", run: () => {
+      togglePanel("settings-panel", true);
+      $("clear-data-btn").focus();
+    } },
     { label: "Switch Light / Dark Theme", hint: "Appearance", run: () => toggleTheme() },
     { label: "Workspace: Work", hint: "Opera-style", run: () => switchWorkspace("work") },
     { label: "Workspace: Media", hint: "Opera-style", run: () => switchWorkspace("media") },
@@ -1478,6 +1528,41 @@
     togglePanel("history-panel");
   }
 
+  const PRIVACY_URL = "https://github.com/nicktrieu-ops/lean-browser/blob/main/PRIVACY.md";
+
+  let clearArmed = 0;
+  /** Asks for a second press, because nothing brings the data back. */
+  async function clearBrowsingData() {
+    const button = $("clear-data-btn");
+    const say = (text) => ($("clear-data-feedback").textContent = text);
+    clearTimeout(clearArmed);
+    if (!button.classList.contains("armed")) {
+      button.classList.add("armed");
+      button.textContent = "Press again to clear";
+      clearArmed = setTimeout(() => {
+        button.classList.remove("armed");
+        button.textContent = "Clear browsing data";
+      }, 5000);
+      return;
+    }
+    button.classList.remove("armed");
+    button.textContent = "Clear browsing data";
+    button.disabled = true;
+    say("Clearing…");
+    // This page's own settings and open tabs are in the same place as the data of sites.
+    const own = Object.entries({ ...localStorage });
+    try {
+      await call("clear_browsing_data");
+      closedTabs.length = 0;
+      say("Cleared. Sites that are open now keep what they have loaded until you reload them.");
+    } catch (err) {
+      say(`Not everything could be cleared: ${err.message || err}`);
+    } finally {
+      for (const [key, value] of own) if (localStorage.getItem(key) === null) localStorage.setItem(key, value);
+      button.disabled = false;
+    }
+  }
+
   /** The names come from here and from `src-tauri/src/shortcuts.rs`. */
   function runShortcut(name) {
     const [, number] = name.match(/^tab-(\d)$/) || [];
@@ -1489,6 +1574,7 @@
     }
     ({
       "new-tab": openNewTab,
+      "new-private-tab": openPrivateTab,
       "reopen-tab": reopenTab,
       "close-tab": () => closeTab(currentTab().id),
       "next-tab": () => stepTab(1),
@@ -1540,6 +1626,12 @@
     await call("clear_history");
     await renderHistory();
     setStatus("History cleared");
+  });
+  $("end-private-btn").addEventListener("click", endPrivate);
+  $("clear-data-btn").addEventListener("click", clearBrowsingData);
+  $("privacy-btn").addEventListener("click", () => {
+    togglePanel(null);
+    createTab(PRIVACY_URL);
   });
   $("sb-downloads").addEventListener("click", () => togglePanel("download-panel"));
   $("sb-vpn").addEventListener("click", () => togglePanel("vpn-panel"));
@@ -1749,7 +1841,18 @@
     if (vpnStatus.active_profile && vpnStatus.active_profile !== name) switchVpn(name);
   });
 
-  els.vpnAnotherBtn.addEventListener("click", useAnotherServer);
+  els.vpnAnotherBtn.addEventListener("click", () => {
+    if (!explainRisk(BEST_SERVER)) useAnotherServer();
+  });
+  $("vpn-risk-ok").addEventListener("click", () => {
+    localStorage.setItem("vpn-risk", "accepted");
+    $("vpn-risk").hidden = true;
+    connectVpn(els.vpnProfileSelect.value);
+  });
+  $("vpn-risk-cancel").addEventListener("click", () => {
+    $("vpn-risk").hidden = true;
+    els.vpnToggleBtn.focus();
+  });
 
   els.vpnRemoveBtn.addEventListener("click", () => {
     const name = els.vpnProfileSelect.value;
@@ -1796,7 +1899,7 @@
   window.addEventListener("keydown", (e) => {
     // In the computer apps, most of these come as "shortcut" events and never get here.
     const key = e.key.toLowerCase();
-    const name = { t: e.shiftKey ? "reopen-tab" : "new-tab", l: "address", w: "close-tab", k: "commands" }[key];
+    const name = { t: e.shiftKey ? "reopen-tab" : "new-tab", n: e.shiftKey && "new-private-tab", l: "address", w: "close-tab", k: "commands" }[key];
     if ((e.metaKey || e.ctrlKey) && !e.altKey && name) {
       e.preventDefault();
       runShortcut(name);
@@ -1830,7 +1933,8 @@
   loadAds().catch(() => {});
   checkUpdate().catch(() => {}); // Without the internet, it asks again at the next start.
   loadBanner().catch(() => {}); // Fails on computers, which have none.
-  call("startup_url").then((url) => {
+  call("startup").then(({ url, private: inPrivate }) => {
+    if (inPrivate) openPrivateTab();
     if (!url) return;
     if (currentTab().url !== "about:blank") createTab("about:blank");
     navigate(url);

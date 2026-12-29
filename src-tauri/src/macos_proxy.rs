@@ -7,16 +7,52 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{msg_send, sel, MainThreadMarker};
 use objc2_foundation::{NSArray, NSObjectProtocol};
-use objc2_web_kit::WKWebsiteDataStore;
+use objc2_web_kit::{WKWebViewConfiguration, WKWebsiteDataStore};
+use std::cell::RefCell;
 use std::ffi::{c_char, c_void, CStr, CString};
 
 type CreateHost = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut AnyObject;
 type CreateSocks = unsafe extern "C" fn(*mut AnyObject) -> *mut AnyObject;
 
+thread_local! {
+    /// The cookies and files of the private tabs, which are only in memory.
+    static PRIVATE: RefCell<Option<Retained<WKWebsiteDataStore>>> = RefCell::default();
+}
+
 /// `None` goes back to loading pages directly.
 pub fn set(port: Option<u16>) -> Result<(), String> {
     let main_thread = MainThreadMarker::new().ok_or("Not on the main thread")?;
     let store = unsafe { WKWebsiteDataStore::defaultDataStore(main_thread) };
+    set_for(&store, port)
+}
+
+/// For a new private tab. `first` forgets what the private tabs before it had.
+pub fn private_configuration(
+    port: Option<u16>,
+    first: bool,
+) -> Result<Retained<WKWebViewConfiguration>, String> {
+    let main_thread = MainThreadMarker::new().ok_or("Not on the main thread")?;
+    let kept = PRIVATE.with_borrow_mut(|store| store.take().filter(|_| !first));
+    let store = match kept {
+        Some(store) => store,
+        None => {
+            let store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(main_thread) };
+            set_for(&store, port)?;
+            store
+        }
+    };
+    let configuration = unsafe { WKWebViewConfiguration::new(main_thread) };
+    unsafe { configuration.setWebsiteDataStore(&store) };
+    PRIVATE.set(Some(store));
+    Ok(configuration)
+}
+
+/// Lets go of the private tabs' cookies and files.
+pub fn end_private() {
+    PRIVATE.take();
+}
+
+fn set_for(store: &WKWebsiteDataStore, port: Option<u16>) -> Result<(), String> {
     if !store.respondsToSelector(sel!(setProxyConfigurations:)) {
         return match port {
             Some(_) => Err("The VPN needs macOS 14 or later.".into()),
@@ -29,7 +65,7 @@ pub fn set(port: Option<u16>) -> Result<(), String> {
     };
     let configs = NSArray::from_retained_slice(&configs);
     unsafe {
-        let _: () = msg_send![&store, setProxyConfigurations: &*configs];
+        let _: () = msg_send![store, setProxyConfigurations: &*configs];
     }
     Ok(())
 }

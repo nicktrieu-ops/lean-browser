@@ -6,7 +6,7 @@ on:
       tag:
         description: "Release tag to attach builds to"
         required: true
-        default: "v0.2.7"
+        default: "v0.2.8"
   push:
     tags:
       - "v*"
@@ -17,6 +17,8 @@ permissions:
 jobs:
   build:
     uses: ./.github/workflows/build.yml
+    with:
+      sign: true
     secrets: inherit
 
   publish:
@@ -28,7 +30,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ inputs.tag || github.ref_name }}
+      # GitHub hides a secret's value, but not whether there is one.
+      MAC_SIGNED: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      WINDOWS_SIGNED: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: app-*
@@ -45,9 +51,22 @@ jobs:
           | Android 7+ | `android.apk` |
           | iPhone, iPad | `ios_unsigned.ipa`, needs signing with your own Apple account |
 
-          **Mac:** the app is not notarized. Drag it into `/Applications`, and if macOS blocks the first launch, run
-          `xattr -cr /Applications/LeanBrowser.app` in Terminal once.
           NOTES
+          if [ "$MAC_SIGNED" != true ]; then
+            cat >> notes.md <<'NOTES'
+
+          **Mac:** Apple has not checked this app, so macOS blocks the first launch. Drag it into Applications and open it.
+          When macOS says no, press Done, go to System Settings > Privacy & Security, scroll down and press **Open Anyway**.
+          NOTES
+          fi
+          if [ "$WINDOWS_SIGNED" != true ]; then
+            cat >> notes.md <<'NOTES'
+
+          **Windows:** the installer has no publisher certificate yet. If Windows shows "Windows protected your PC", press
+          **More info**, then **Run anyway**.
+          NOTES
+          fi
+          node tools/update-list.mjs dist "$TAG"
           gh release view "$TAG" >/dev/null 2>&1 ||
             gh release create "$TAG" --target "$GITHUB_SHA" --title "LeanBrowser $TAG" --notes-file notes.md
           gh release upload "$TAG" dist/* --clobber

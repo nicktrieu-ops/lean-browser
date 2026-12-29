@@ -6,6 +6,7 @@ import WebKit
 
 struct NavigateArgs: Decodable {
   let url: String
+  let incognito: Bool
   let script: String
   /// Runs before anything of the page does.
   let startScript: String
@@ -67,6 +68,10 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
   private var page: WKWebView?
   private var script: String?
   private var usesProxy = false
+  private var proxyPort: UInt16 = 0
+  /// The cookies and files of the private tabs, only in memory, while there are any.
+  private var privateStore: WKWebsiteDataStore?
+  private var pageIsPrivate = false
   private var lastCrash = Date.distantPast
   private let banner = AdBanner()
   /// The ad blocker's rules that WebKit has compiled, and which of them are in use.
@@ -91,6 +96,8 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
         invoke.reject("The browser UI is not ready")
         return
       }
+      if self.page != nil && self.pageIsPrivate != args.incognito { self.closePage() }
+      self.pageIsPrivate = args.incognito
       let view = self.page ?? self.createPage(over: ui)
       self.page = view
       self.setScript(args.script, atStart: args.startScript, in: view)
@@ -119,19 +126,48 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
         if port == 0 { invoke.resolve() } else { invoke.reject("The VPN needs iOS 17 or later.") }
         return
       }
-      self.page?.stopLoading()
-      self.page?.removeFromSuperview()
-      self.page = nil
-      self.script = nil
+      self.closePage()
       self.usesProxy = port != 0
+      self.proxyPort = port
       // Google's ads do not go through the proxy, and would see the real address.
       if self.usesProxy { self.banner.remove() }
-      var configurations: [ProxyConfiguration] = []
-      if let port = NWEndpoint.Port(rawValue: port), self.usesProxy {
-        configurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: port))]
-      }
-      WKWebsiteDataStore.default().proxyConfigurations = configurations
+      self.useProxy(in: WKWebsiteDataStore.default())
+      if let store = self.privateStore { self.useProxy(in: store) }
       invoke.resolve()
+    }
+  }
+
+  @available(iOS 17.0, *)
+  private func useProxy(in store: WKWebsiteDataStore) {
+    var configurations: [ProxyConfiguration] = []
+    if let port = NWEndpoint.Port(rawValue: proxyPort), usesProxy {
+      configurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: port))]
+    }
+    store.proxyConfigurations = configurations
+  }
+
+  private func closePage() {
+    page?.stopLoading()
+    page?.removeFromSuperview()
+    page = nil
+    script = nil
+  }
+
+  /// Closes the private page and forgets what the private pages kept.
+  @objc public func endPrivate(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      if self.pageIsPrivate { self.closePage() }
+      self.privateStore = nil
+      invoke.resolve()
+    }
+  }
+
+  /// Deletes what sites have kept, except for the private pages.
+  @objc public func clearData(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      WKWebsiteDataStore.default().removeData(
+        ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast
+      ) { invoke.resolve() }
     }
   }
 
@@ -293,6 +329,12 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
   private func createPage(over ui: WKWebView) -> WKWebView {
     let config = WKWebViewConfiguration()
     config.allowsInlineMediaPlayback = true
+    if pageIsPrivate {
+      let store = privateStore ?? .nonPersistent()
+      if privateStore == nil, #available(iOS 17.0, *) { useProxy(in: store) }
+      privateStore = store
+      config.websiteDataStore = store
+    }
     let view = WKWebView(frame: .zero, configuration: config)
     view.navigationDelegate = self
     view.uiDelegate = self
@@ -355,6 +397,70 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     if !again { webView.reload() }
   }
 
+  /// Files that WebKit can't show, or that the site wants saved, go to the app's folder in the Files app.
+  func webView(
+    _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+    decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+  ) {
+    let header = (response.response as? HTTPURLResponse)?
+      .value(forHTTPHeaderField: "Content-Disposition")
+    let isFile = header?.lowercased().hasPrefix("attachment") == true
+    if #available(iOS 14.5, *), isFile || !response.canShowMIMEType {
+      decisionHandler(.download)
+    } else {
+      decisionHandler(.allow)
+    }
+  }
+
+  @available(iOS 14.5, *)
+  func webView(
+    _ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload
+  ) {
+    download.delegate = self
+  }
+
+  /// Asks first, because a page can start this by itself.
+  @available(iOS 14.5, *)
+  func download(
+    _ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+    completionHandler: @escaping (URL?) -> Void
+  ) {
+    let site = response.url?.host ?? "this page"
+    let question = UIAlertController(
+      title: "Save \(suggestedFilename) from \(site)?", message: nil, preferredStyle: .alert)
+    question.addAction(UIAlertAction(title: "Don't", style: .cancel) { _ in completionHandler(nil) })
+    question.addAction(
+      UIAlertAction(title: "Save", style: .default) { _ in
+        let name = suggestedFilename as NSString
+        completionHandler(try? VideoSaver.freePlace(name.deletingPathExtension, name.pathExtension))
+      })
+    guard let controller = manager.viewController, controller.presentedViewController == nil else {
+      completionHandler(nil)
+      return
+    }
+    controller.present(question, animated: true)
+  }
+
+  @available(iOS 14.5, *)
+  func downloadDidFinish(_ download: WKDownload) {
+    say("Saved in the Files app, under LeanBrowser")
+  }
+
+  @available(iOS 14.5, *)
+  func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+    // Pressing "Don't" also ends here.
+    if (error as NSError).code != NSURLErrorCancelled {
+      say("The file could not be saved: \(error.localizedDescription)")
+    }
+  }
+
+  private func say(_ text: String) {
+    guard let controller = manager.viewController, controller.presentedViewController == nil else { return }
+    let alert = UIAlertController(title: text, message: nil, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "OK", style: .default))
+    controller.present(alert, animated: true)
+  }
+
   /// Links that ask for a new window open in the same view.
   func webView(
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -364,6 +470,9 @@ class BrowserViewPlugin: Plugin, WKNavigationDelegate, WKUIDelegate {
     return nil
   }
 }
+
+@available(iOS 14.5, *)
+extension BrowserViewPlugin: WKDownloadDelegate {}
 
 @_cdecl("init_plugin_browser_view")
 func initPlugin() -> Plugin {

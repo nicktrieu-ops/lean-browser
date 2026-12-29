@@ -131,6 +131,8 @@ async function test() {
   click(1270, 212); // Connect
   await until("it closes once the VPN is on", () => !popupShows());
   shot("vpn");
+  // What it sent just before it closed can still be on the way.
+  await wait(500);
   const before = heard.popup;
   await wait(2000);
   if (heard.popup > before) finish("the window still loads things around the VPN");

@@ -2,6 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- Shown when a site first wants them. Each site is asked about too. -->
+  <key>NSCameraUsageDescription</key>
+  <string>Sites that you allow can use the camera, for example for video calls.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Sites that you allow can use the microphone, for example for calls and voice search.</string>
   <!-- A browser has to open http:// sites, which Apple blocks in apps by default. -->
   <key>NSAppTransportSecurity</key>
   <dict>
