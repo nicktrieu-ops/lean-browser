@@ -92,5 +92,13 @@ unsafe fn listen(app: AppHandle, view: tauri::webview::PlatformWebview) -> windo
         }
         Ok(())
     }));
-    webview.add_WebResourceRequested(&requested, &mut token)
+    webview.add_WebResourceRequested(&requested, &mut token)?;
+
+    // The page starts to load before this runs. One that is already there, such as from this
+    // computer or a cache, seems not to ask about its requests, so it loads again.
+    if text(|value| webview.Source(value))?.starts_with("http") {
+        eprintln!("The page opened before the ad blocker, so it loads again");
+        webview.Reload()?;
+    }
+    Ok(())
 }
