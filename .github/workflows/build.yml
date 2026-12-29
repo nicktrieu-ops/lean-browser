@@ -225,6 +225,8 @@ jobs:
             taskkill //F //T //IM msedgewebview2.exe || true
           else
             kill $! || true
+            # On Linux that was xvfb-run. The app would live on and take the next test's page.
+            pkill -x lean-browser || true
           fi
           wc -l "$list"
 

@@ -72,15 +72,19 @@ unsafe fn listen(app: AppHandle, view: tauri::webview::PlatformWebview) -> windo
             webview.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?
         }
     }
-    let requested = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+    let requested = WebResourceRequestedEventHandler::create(Box::new(move |sender, args| {
         let Some(args) = args else { return Ok(()) };
         let request = args.Request()?;
         let url = text(|value| request.Uri(value))?;
         let mut context = Default::default();
         args.ResourceContext(&mut context)?;
-        let page = page.borrow().clone();
+        let mut page = page.borrow().clone();
+        // The first page can be on its way before this listens, so no event told its address.
+        if let (false, Some(sender)) = (page.starts_with("http"), sender) {
+            page = text(|value| sender.Source(value))?;
+        }
         let is_page = context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
-            && without_fragment(&url) == without_fragment(&page);
+            && (without_fragment(&url) == without_fragment(&page) || !page.starts_with("http"));
         if !is_page && super::should_block(&app, &url, &page, kind(context)) {
             let blocked = environment.CreateWebResourceResponse(
                 None,
@@ -93,12 +97,5 @@ unsafe fn listen(app: AppHandle, view: tauri::webview::PlatformWebview) -> windo
         Ok(())
     }));
     webview.add_WebResourceRequested(&requested, &mut token)?;
-
-    // The page starts to load before this runs. One that is already there, such as from this
-    // computer or a cache, seems not to ask about its requests, so it loads again.
-    if text(|value| webview.Source(value))?.starts_with("http") {
-        eprintln!("The page opened before the ad blocker, so it loads again");
-        webview.Reload()?;
-    }
     Ok(())
 }

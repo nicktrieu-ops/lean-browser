@@ -190,7 +190,9 @@ impl AdBlocker {
         if !self.enabled || !url.starts_with("http") {
             return false;
         }
-        let Ok(request) = Request::new(url, page_url, kind, "get") else {
+        // A page without a site, such as about:blank, counts as another site than the ad's.
+        let request = Request::new(url, page_url, kind, "get").or_else(|_| Request::new(url, "", kind, "get"));
+        let Ok(request) = request else {
             return false;
         };
         let blocks = |rules: &Rules| rules.engine.check_network_request(&request).should_block();
@@ -239,6 +241,15 @@ mod tests {
         // A visit to the site itself is not an ad.
         assert!(!blocker.should_block("https://www.taboola.com/a.js", "https://www.taboola.com/", "script"));
         assert_eq!(blocker.stats().total_blocked, 2);
+    }
+
+    #[test]
+    fn blocks_ads_in_a_page_without_an_address() {
+        let mut blocker = AdBlocker::default();
+        for page in ["about:blank", ""] {
+            assert!(blocker.should_block("https://www.googletagmanager.com/gtag/js", page, "script"), "{page}");
+            assert!(!blocker.should_block("https://news.example/story.js", page, "script"), "{page}");
+        }
     }
 
     #[test]
