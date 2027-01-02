@@ -31,7 +31,8 @@ tokio = { version = "1", features = ["macros", "sync", "time"] }
 libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSError", "NSString"] }
+objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "block2"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSError", "NSString", "NSURL"] }
 objc2-web-kit = { version = "0.3", features = ["WKContentRuleList", "WKContentRuleListStore", "WKUserContentController", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2"] }
 
 # For the keyboard shortcuts and the ad blocker, in the versions that Tauri uses.
@@ -41,6 +42,7 @@ webkit2gtk = { version = "3", features = ["v2_24"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
+windows-registry = "0.101"
 windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
@@ -50,9 +52,14 @@ jni = "0.21"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2", features = ["unstable"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+keyring = { version = "3.6", default-features = false, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-browser-view = { path = "../browser-view" }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"
 
 # Smaller, faster, and without the names from the source code.
 [profile.release]

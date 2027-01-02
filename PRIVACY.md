@@ -11,8 +11,11 @@ visit. This page says what stays on your device, and what the app sends to other
 - Cookies and other data that sites store, as in every browser.
 - VPN files that you add, with their usernames and passwords.
 - Downloaded files.
+- Passwords that you save, on computers only. They are in the password store of your system (Keychain on a Mac, Credential
+  Manager on Windows, the Secret Service on Linux). LeanBrowser's own files have only the sites and user names.
 
-Settings > Clear browsing data deletes your history and what sites have stored. Bookmarks, VPN files and downloads stay.
+Settings > Clear browsing data deletes your history and what sites have stored. Bookmarks, saved passwords, VPN files and
+downloads stay. You can delete each password under Settings > Passwords.
 Removing the app does not always delete its data folder.
 
 **Private tabs** are not added to your history, and their cookies are deleted when you close the last one. Files that you
@@ -51,6 +54,12 @@ The app shows no ads now. If that changes, this page will change first.
 ## Camera and microphone
 
 A site gets them only after you allow it.
+
+## Problems and updates
+
+When the app itself has an error, it keeps a note of it on your device, without addresses of sites. At the next start you
+can open that note as a report on GitHub, read it, and send it or not. Reports there are public. Nothing is sent by
+itself. New versions come from GitHub, and only install when you press Update.
 
 ## Questions and changes
 

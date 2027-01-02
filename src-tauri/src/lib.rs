@@ -14,6 +14,11 @@ mod page_view;
 use page_view::Bounds;
 mod ads;
 mod bookmarks;
+mod crash;
+#[cfg(desktop)]
+mod default_browser;
+#[cfg(desktop)]
+mod passwords;
 mod shield;
 use shield::Shield;
 #[cfg_attr(desktop, path = "downloads_desktop.rs")]
@@ -346,7 +351,15 @@ pub fn run() {
     // By default the opener catches clicks on links for a new tab, in every page, and then may not
     // open them.
     let opener = tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build();
-    let builder = tauri::Builder::default().plugin(opener);
+    let builder = tauri::Builder::default();
+    // First, because a second start only hands its link to the app that is open. A Mac does that itself.
+    #[cfg(any(windows, target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+        default_browser::open(app, args.into_iter().skip(1));
+    }));
+    #[cfg(desktop)]
+    let builder = builder.manage(default_browser::Links::default());
+    let builder = builder.plugin(opener);
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
@@ -359,6 +372,7 @@ pub fn run() {
         .manage(Vpn::default())
         .manage(Downloads::default())
         .setup(|app| {
+            crash::watch(app.handle());
             let store = BrowserStore::load_from_path(&store_file(app.handle()));
             let (blocking, cookies) = (store.settings.adblock_enabled, store.settings.block_cookies);
             app.state::<AppState>().0.lock().unwrap().store = store;
@@ -370,6 +384,7 @@ pub fn run() {
             {
                 page_view::finish_clearing(app.handle());
                 shortcuts::install(app.handle())?;
+                update::install_plugin(app.handle())?;
             }
             vpn::restore(app.handle());
             shield::start(app.handle());
@@ -398,6 +413,23 @@ pub fn run() {
             open_external,
             read_page,
             update::check_update,
+            #[cfg(desktop)]
+            update::install_update,
+            #[cfg(desktop)]
+            default_browser::take_links,
+            #[cfg(desktop)]
+            default_browser::make_default_browser,
+            #[cfg(desktop)]
+            passwords::page_logins,
+            #[cfg(desktop)]
+            passwords::save_login,
+            #[cfg(desktop)]
+            passwords::fill_login,
+            #[cfg(desktop)]
+            passwords::list_logins,
+            #[cfg(desktop)]
+            passwords::remove_login,
+            crash::take_crash,
             startup,
             ads::get_ads,
             ads::get_partners,
@@ -446,6 +478,8 @@ pub fn run() {
         .run(|app, event| {
             match event {
                 RunEvent::Resumed => vpn::wake(app),
+                #[cfg(target_os = "macos")]
+                RunEvent::Opened { urls } => default_browser::open(app, urls.into_iter().map(String::from)),
                 RunEvent::Exit => downloads::stop_all(app),
                 // The app ends once no window is left.
                 #[cfg(desktop)]

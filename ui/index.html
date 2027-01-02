@@ -116,6 +116,9 @@
             <button type="button" class="omni-icon hidden" id="url-clear-btn" title="Clear" aria-label="Clear">
               <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
+            <button type="button" class="omni-icon computers-only hidden" id="key-btn" title="Passwords" aria-label="Passwords">
+              <svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8M16 7l3 3"/></svg>
+            </button>
             <button type="button" class="omni-icon" id="reader-btn" title="Reader Mode" aria-label="Reader Mode">
               <svg viewBox="0 0 24 24"><path d="M5 7h14M5 11h10M5 15h14M5 19h8"/></svg>
             </button>
@@ -176,6 +179,14 @@
             <span id="update-text"></span>
             <button class="primary-btn small" id="update-btn">Download</button>
             <button class="icon-btn tiny" id="update-close-btn" aria-label="Not now">
+              <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </aside>
+          <!-- After the app had an error -->
+          <aside class="update-note hidden" id="crash-note" role="status">
+            <span>LeanBrowser had a problem last time. You can report it on GitHub, where everyone can read it.</span>
+            <button class="primary-btn small" id="crash-btn">See the report</button>
+            <button class="icon-btn tiny" id="crash-close-btn" aria-label="Not now">
               <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
             </button>
           </aside>
@@ -415,6 +426,27 @@
           <div id="bookmarks-panel-list" class="list-stack"></div>
         </aside>
 
+        <!-- Passwords Panel -->
+        <aside class="panel hidden computers-only" id="passwords-panel" aria-label="Passwords panel">
+          <div class="panel-header">
+            <h2>Passwords</h2>
+            <button class="icon-btn tiny" data-close="passwords-panel" aria-label="Close">
+              <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="panel-section">
+            <div class="field-label" id="pw-site"></div>
+            <div class="list-stack" id="pw-page-list"></div>
+            <button class="primary-btn full" id="pw-save-btn">Save this password</button>
+            <p class="hint" id="pw-feedback" role="status"></p>
+          </div>
+          <div class="panel-section">
+            <div class="field-label">Saved passwords</div>
+            <div class="list-stack" id="pw-list"></div>
+            <p class="hint">They are in the password store of your computer, not in LeanBrowser's own files.</p>
+          </div>
+        </aside>
+
         <!-- History Panel -->
         <aside class="panel hidden" id="history-panel" aria-label="History panel">
           <div class="panel-header">
@@ -453,11 +485,17 @@
             <span>Ad privacy</span>
             <button class="secondary-btn small" id="ad-privacy-btn">Change</button>
           </div>
+          <div class="panel-section computers-only">
+            <div class="field-label">Default browser</div>
+            <button class="secondary-btn full" id="default-browser-btn">Open links from other apps here</button>
+            <p class="hint" id="default-browser-feedback" role="status"></p>
+          </div>
           <button class="secondary-btn full phones-only" id="settings-reader-btn">Read this page without the clutter</button>
           <div class="panel-section">
             <div class="field-label">Privacy</div>
             <button class="secondary-btn full" id="clear-data-btn">Clear browsing data</button>
-            <p class="hint" id="clear-data-feedback" role="status">Deletes your history, cookies, and the data and cached files of all sites. You will be signed out of them. Bookmarks and downloads stay.</p>
+            <p class="hint" id="clear-data-feedback" role="status">Deletes your history, cookies, and the data and cached files of all sites. You will be signed out of them. Bookmarks, passwords and downloads stay.</p>
+            <button class="secondary-btn full computers-only" id="settings-passwords-btn">Passwords</button>
             <button class="secondary-btn full" id="privacy-btn">Privacy policy</button>
           </div>
           <div class="panel-section computers-only">

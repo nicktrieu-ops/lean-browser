@@ -37,6 +37,11 @@
     "iOS": {
       "template": "ios-project.yml"
     },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
+    },
     "macOS": {
       "signingIdentity": "-",
       "entitlements": "entitlements.plist"

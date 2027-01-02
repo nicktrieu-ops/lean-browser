@@ -71,10 +71,20 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
 - **Reader Mode** shows only the title and text of an article, without pictures.
 - If a page crashes, it loads again by itself, but not twice within 30 seconds.
 - **New versions.** At launch the app asks GitHub for the latest release, through the VPN if that is on, and says so on the
-  start page if there is a newer one. It installs nothing by itself. Not on iPhones, which can't install it from there.
+  start page if there is a newer one. "Update" installs it on computers, once releases are signed for that
+  ([docs/signing.md](docs/signing.md)) and while the VPN is off. Otherwise the button leads to the installers. Not on
+  iPhones, which can't install it from there.
+- **Default browser.** Settings > Default browser has links from other apps open here. On Windows and Mac the system asks
+  you to confirm. On Linux it needs the `.deb` or `.rpm`.
+- **Problems.** After an error in the app itself, the start page offers a filled-in report for GitHub. Nothing is sent
+  unless you send it there. A crash of the system's web engine is not recorded.
+- **Passwords**, on computers: type the password in the page, then press the key in the address bar and "Save". The key
+  also fills it in later, only on the same site and only when you press it. Passwords are in the system's own password
+  store. `logins.json` in the app's data folder has only the sites and user names.
 - Bookmarks and the last 500 pages are kept in `browser.json` in the app's data folder.
 
-`node tests/tabs.mjs <app>` checks these in the Linux app with real clicks and keys.
+`node tests/tabs.mjs <app>` checks these in the Linux app with real clicks and keys, `tests/links.mjs` the links from
+other apps, and `tests/passwords.mjs` the passwords.
 
 ## VPN
 The VPN uses OpenVPN. Open the VPN panel and press Connect: "Best available server" takes a free server that
