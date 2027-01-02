@@ -133,6 +133,8 @@
     backBtn: $("back-btn"),
     forwardBtn: $("forward-btn"),
     reloadBtn: $("reload-btn"),
+    navBar: $("nav-bar"),
+    navGrip: $("nav-grip"),
     omniboxForm: $("omnibox-form"),
     urlInput: $("url-input"),
     omniVpnChip: $("omni-vpn-chip"),
@@ -237,6 +239,8 @@
       /** Set when `url` should open even if the tab has a page. */
       load: false,
       zoom: 1,
+      /** The page to go back to from the start page, after Home. */
+      left: null,
     };
   }
 
@@ -430,6 +434,7 @@
     tab.history.push(resolved);
     tab.index = tab.history.length - 1;
     tab.load = true;
+    tab.left = null;
     readerMode = false;
 
     // The app records pages once they are open, with their own title.
@@ -1327,6 +1332,7 @@
       togglePanel("settings-panel", true);
       $("clear-data-btn").focus();
     } },
+    { label: "Move Navigation Buttons", hint: "Back, Home…", run: () => stepNav(1) },
     { label: "Switch Light / Dark Theme", hint: "Appearance", run: () => toggleTheme() },
     { label: "Workspace: Work", hint: "Opera-style", run: () => switchWorkspace("work") },
     { label: "Workspace: Media", hint: "Opera-style", run: () => switchWorkspace("media") },
@@ -1495,6 +1501,134 @@
     }
   }
 
+  /** Shows the start page in this tab. Back returns to the page, which stays as it is. */
+  function goHome() {
+    const tab = currentTab();
+    if (tab.url !== "about:blank") {
+      // A page that never came has nothing to return to, so Back opens it again.
+      if (tab.silent || !els.viewError.classList.contains("hidden")) tab.load = true;
+      if (isTauri) {
+        if (tab.loading) call("native_stop").catch(() => {});
+        call("native_pause").catch(() => {});
+      }
+      setLoading(tab, false);
+      tab.left = { url: tab.url, title: tab.title };
+      tab.url = "about:blank";
+      tab.title = titleOf(tab.url);
+      readerMode = false;
+      renderTabs();
+      syncViewport();
+    }
+    togglePanel(null);
+    if (!isPhone) focusAddress();
+  }
+
+  function goBack() {
+    if (readerMode) return toggleReader();
+    const tab = currentTab();
+    if (tab.left) {
+      Object.assign(tab, tab.left, { left: null });
+      renderTabs();
+      syncViewport();
+    } else if (isTauri) {
+      // On the start page the page view still has the page of another tab.
+      if (tab.url !== "about:blank") call("native_back").catch(() => {});
+    } else if (tab.index > 0) {
+      tab.index -= 1;
+      tab.url = tab.history[tab.index];
+      syncViewport();
+    }
+  }
+
+  function goForward() {
+    const tab = currentTab();
+    if (isTauri) {
+      if (tab.url !== "about:blank") call("native_forward").catch(() => {});
+    } else if (!tab.left && tab.index < tab.history.length - 1) {
+      tab.index += 1;
+      tab.url = tab.history[tab.index];
+      readerMode = false;
+      syncViewport();
+    }
+  }
+
+  // The bar with Back, Forward, Reload and Home. It stays above the page, because nothing of this
+  // page can be drawn over it.
+  const tabBar = document.querySelector(".tab-bar");
+  const toolbar = document.querySelector(".toolbar");
+  const NAV_PLACES = {
+    "tabs-start": ["before the tabs", () => tabBar.prepend(els.navBar)],
+    "tabs-end": ["after the tabs", () => tabBar.append(els.navBar)],
+    "address-start": ["before the address bar", () => toolbar.prepend(els.navBar)],
+    "address-end": ["after the address bar", () => toolbar.append(els.navBar)],
+    row: ["in a row of their own", () => toolbar.after(els.navBar)],
+  };
+  /** Too narrow for the buttons and an address side by side. */
+  const narrow = matchMedia("(max-width: 640px)");
+  let navPlace = null;
+
+  const navPlaces = () => Object.keys(NAV_PLACES).filter((p) => !narrow.matches || !p.startsWith("address"));
+
+  function placeNav(place) {
+    if (place === navPlace) return;
+    navPlace = place;
+    // Moving an element takes the keyboard away from it.
+    const focused = els.navBar.contains(document.activeElement) && document.activeElement;
+    NAV_PLACES[place][1]();
+    if (focused) focused.focus();
+  }
+
+  function restoreNav() {
+    const saved = localStorage.getItem("nav-place");
+    const places = navPlaces();
+    placeNav(places.includes(saved) ? saved : places.find((p) => p === "address-start") || "tabs-start");
+  }
+
+  function saveNav() {
+    localStorage.setItem("nav-place", navPlace);
+    setStatus(`The buttons are ${NAV_PLACES[navPlace][0]}`);
+  }
+
+  function stepNav(by) {
+    const places = navPlaces();
+    placeNav(places[(places.indexOf(navPlace) + by + places.length) % places.length]);
+    saveNav();
+  }
+
+  /** The place that the pointer is over. */
+  function navPlaceAt(x, y) {
+    const { left, width } = tabBar.getBoundingClientRect();
+    const side = x < left + width / 2 ? "start" : "end";
+    if (y < tabBar.getBoundingClientRect().bottom) return `tabs-${side}`;
+    return y < toolbar.getBoundingClientRect().bottom && !narrow.matches ? `address-${side}` : "row";
+  }
+
+  function dragNav(down) {
+    if (down.button !== 0) return;
+    // The bar leaves the page for a moment with each move, so something that stays follows the pointer.
+    const shell = tabBar.parentElement;
+    const before = navPlace;
+    let dragging = false;
+    const move = (e) => {
+      if (e.pointerId !== down.pointerId) return;
+      dragging ||= Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 5;
+      if (dragging) placeNav(navPlaceAt(e.clientX, e.clientY));
+    };
+    const end = (e) => {
+      if (e.pointerId !== down.pointerId) return;
+      shell.removeEventListener("pointermove", move);
+      shell.removeEventListener("pointerup", end);
+      shell.removeEventListener("pointercancel", end);
+      els.navBar.classList.remove("moving");
+      if (navPlace !== before) saveNav();
+    };
+    shell.setPointerCapture(down.pointerId);
+    shell.addEventListener("pointermove", move);
+    shell.addEventListener("pointerup", end);
+    shell.addEventListener("pointercancel", end);
+    els.navBar.classList.add("moving");
+  }
+
   /** Loads the page again after a change to the ad blocker. */
   function reloadForShield() {
     const tab = currentTab();
@@ -1583,8 +1717,8 @@
       commands: () => (els.paletteBackdrop.classList.contains("hidden") ? openPalette() : closePalette()),
       find: openFind,
       reload,
-      back: () => els.backBtn.click(),
-      forward: () => els.forwardBtn.click(),
+      back: goBack,
+      forward: goForward,
       history: showHistory,
       bookmark: toggleBookmark,
       print: () => call("native_print").catch(() => {}),
@@ -1654,33 +1788,17 @@
 
   els.newTabBtn.addEventListener("click", openNewTab);
   els.cmdPaletteBtn.addEventListener("click", openPalette);
-  els.backBtn.addEventListener("click", () => {
-    if (readerMode) return toggleReader();
-    if (isTauri) {
-      call("native_back").catch(() => {});
-      return;
-    }
-    const t = currentTab();
-    if (t && t.index > 0) {
-      t.index -= 1;
-      t.url = t.history[t.index];
-      readerMode = false;
-      syncViewport();
-    }
+  els.backBtn.addEventListener("click", goBack);
+  els.forwardBtn.addEventListener("click", goForward);
+  $("home-btn").addEventListener("click", goHome);
+  els.navGrip.addEventListener("pointerdown", dragNav);
+  els.navGrip.addEventListener("keydown", (e) => {
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    stepNav(by);
   });
-  els.forwardBtn.addEventListener("click", () => {
-    if (isTauri) {
-      call("native_forward").catch(() => {});
-      return;
-    }
-    const t = currentTab();
-    if (t && t.index < t.history.length - 1) {
-      t.index += 1;
-      t.url = t.history[t.index];
-      readerMode = false;
-      syncViewport();
-    }
-  });
+  narrow.addEventListener("change", restoreNav);
   els.reloadBtn.addEventListener("click", () => {
     const tab = currentTab();
     if (!tab?.loading) return reload();
@@ -1922,6 +2040,7 @@
 
   // Boot
   setTheme(localStorage.getItem("theme") || "dark");
+  restoreNav();
   if (localStorage.getItem("bookmarks-bar") === "off") showBookmarksBar(false);
   restoreTabs();
   if (!isPhone && currentTab().url === "about:blank") els.urlInput.focus();

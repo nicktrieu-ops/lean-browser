@@ -301,11 +301,39 @@ svg {
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
-.nav-group, .action-group {
+.nav-bar, .action-group {
   display: flex;
   align-items: center;
   gap: 2px;
+  flex-shrink: 0;
 }
+.nav-bar { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.tab-bar > .nav-bar { margin-bottom: 4px; }
+.tab-bar > .nav-bar .icon-btn, .tab-bar > .nav-bar .nav-grip { height: 26px; }
+/* In a row of its own */
+.browser-shell > .nav-bar {
+  padding: 3px 10px;
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+.browser-shell .nav-bar.moving { background: var(--active); box-shadow: inset 0 0 0 1px var(--accent); }
+.nav-grip {
+  width: 14px;
+  height: 28px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none; /* A finger drags the bar, and does not scroll. */
+}
+.nav-grip svg { width: 10px; height: 24px; stroke-width: 2.4; }
+.nav-grip:hover { background: var(--hover); color: var(--text); }
+.browser-shell:has(> .moving), .browser-shell:has(> * > .moving) { cursor: grabbing; user-select: none; }
+.moving .nav-grip { cursor: grabbing; }
 .icon-btn {
   position: relative;
   width: 28px;
@@ -1023,7 +1051,10 @@ kbd {
   .avatar-btn { display: none; }
 
   .toolbar { height: 50px; gap: 4px; padding: 0 6px; }
-  .toolbar .icon-btn { width: 36px; height: 36px; }
+  .toolbar .icon-btn, .browser-shell > .nav-bar .icon-btn { width: 36px; height: 36px; }
+  .tab-bar > .nav-bar { gap: 0; margin-bottom: 0; }
+  .tab-bar > .nav-bar .icon-btn { width: 34px; height: 32px; }
+  .nav-grip, .tab-bar > .nav-bar .nav-grip { width: 22px; height: 32px; }
   .omnibox { height: 38px; min-width: 0; }
   .omnibox input { min-width: 0; }
   .omni-icon { width: 30px; height: 30px; }

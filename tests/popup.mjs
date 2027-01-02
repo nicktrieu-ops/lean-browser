@@ -122,7 +122,7 @@ async function test() {
 
   // The window may be in front of these.
   x("search", "--name", "^LeanBrowser$", "windowactivate", "--sync");
-  click(243, 106); // VPN
+  click(291, 106); // VPN
   await wait(2000);
   click(1182, 285); // The list of servers
   await wait(500);

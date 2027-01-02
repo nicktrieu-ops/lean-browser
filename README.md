@@ -50,6 +50,9 @@ Ads and trackers are stopped before they load (`src-tauri/src/shield/`), by the 
 ## Tabs, links and history
 - On computers every tab has its own page view, so a page keeps running while you use another tab. On phones all tabs
   share one, and a tab loads its page again when you come back to it.
+- **Back, Forward, Reload and Home** sit in one bar. Drag it by its dots to either end of the tabs or the address bar, or to
+  a row of its own; with the keyboard, use the arrow keys on the dots. The app remembers the place. Home shows the start
+  page and pauses the page, and Back returns to it.
 - Links for a new tab open one, as does a click with ⌘ or Ctrl or the middle button. Pages can only open windows after a
   click. Sign-in windows on macOS and Windows open as a separate window, but as a tab while the VPN is on.
 - Except on Windows and Android, resting the pointer on a link to another site, or touching it, already connects to that
